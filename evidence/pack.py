@@ -11,8 +11,7 @@ every flag.
 
 Everything is read through GitHub's API: the pull request's commits are
 data, and nothing from them runs. The adapter, .github/evidence.toml, is
-read at GITHUB_SHA, which on pull_request_target and workflow_run is
-main's. Exit status: 0 the evidence passes, 1 it fails, 2 it couldn't
+read at GITHUB_SHA, which on workflow_run is main's. Exit status: 0 the evidence passes, 1 it fails, 2 it couldn't
 be computed. Only Python's standard library.
 """
 
@@ -387,9 +386,27 @@ def check_states(repo, sha, names, token):
     return [{"name": n, "state": states.get(n, "missing")} for n in names]
 
 
+LAST_EDIT = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { lastEditedAt } }
+}"""
+
+
 def edited_after_approval(repo, number, sha, token):
+    """Whether the description was edited after an approval of the head
+    commit: GitHub keeps the approval, and the squash takes the
+    description as its message (section 14.6, F)."""
     reviews = get_all(f"/repos/{repo}/pulls/{number}/reviews", token)
-    return any(r["state"] == "APPROVED" and r["commit_id"] == sha for r in reviews)
+    approved = [r["submitted_at"] for r in reviews if r["state"] == "APPROVED" and r["commit_id"] == sha]
+    if not approved:
+        return False
+    owner, name = repo.split("/")
+    answer = request("POST", "/graphql", token, {"query": LAST_EDIT, "variables": {"owner": owner, "name": name, "number": number}})
+    if answer.get("errors"):
+        raise ApiError(f"POST /graphql: {answer['errors']}")
+    edited = answer["data"]["repository"]["pullRequest"]["lastEditedAt"]
+    # Both are ISO 8601 in UTC, so they compare as text.
+    return edited is not None and edited > min(approved)
 
 
 def read_config(args, token):
@@ -416,7 +433,7 @@ def collect(args, token):
     ]
     names = required_checks(args.repo, pr["base"]["ref"], token)
     checks = check_states(args.repo, info["head_sha"], names, token)
-    edited = args.event_action == "edited" and edited_after_approval(args.repo, args.pr, info["head_sha"], token)
+    edited = edited_after_approval(args.repo, args.pr, info["head_sha"], token)
     return info, files, commits, checks, edited
 
 
@@ -443,7 +460,6 @@ def main():
     parser.add_argument("--pr", type=int, required=True)
     parser.add_argument("--config", default=CONFIG, help="the adapter's path in the repository")
     parser.add_argument("--config-file", help="an adapter on disk instead, for trying one out")
-    parser.add_argument("--event-action", default="", help="the pull_request_target event's action")
     parser.add_argument("--json", help="write the pack as JSON here")
     parser.add_argument("--markdown", help="write the pack as Markdown here")
     parser.add_argument("--post", action="store_true", help="keep it as the comment and the status")

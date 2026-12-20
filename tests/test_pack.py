@@ -238,7 +238,7 @@ class Rendering(unittest.TestCase):
 REPO = "owner/project"
 
 
-def api(body=GOOD_BODY, comments=()):
+def api(body=GOOD_BODY, comments=(), reviews=(), edited=None):
     return {
         f"/repos/{REPO}/pulls/5": {
             "number": 5,
@@ -262,9 +262,8 @@ def api(body=GOOD_BODY, comments=()):
             "check_runs": [{"name": "check", "status": "completed", "conclusion": "success", "started_at": "1"}]
         },
         f"/repos/{REPO}/commits/abcdef0123456789/status": {"statuses": []},
-        f"/repos/{REPO}/pulls/5/reviews?per_page=100&page=1": [
-            {"state": "APPROVED", "commit_id": "abcdef0123456789"}
-        ],
+        f"/repos/{REPO}/pulls/5/reviews?per_page=100&page=1": list(reviews),
+        "graphql": {"data": {"repository": {"pullRequest": {"lastEditedAt": edited}}}},
         f"/repos/{REPO}/issues/5/comments?per_page=100&page=1": list(comments),
     }
 
@@ -275,6 +274,8 @@ def run(answers, *args):
     writes = []
 
     def request(method, path, token, body=None):
+        if path == "/graphql":
+            return copy.deepcopy(answers["graphql"])
         if method != "GET":
             writes.append((method, path, body))
             return {}
@@ -342,10 +343,21 @@ class Main(unittest.TestCase):
         self.assertEqual(writes[1][2]["state"], "failure")
         self.assertIn("fails on I1", writes[1][2]["description"])
 
-    def test_an_edit_after_approval_is_looked_for_only_on_an_edit(self):
-        _, out, _ = run(api(), "--event-action", "edited")
+    def test_an_edit_after_the_approval_of_the_head_is_shown(self):
+        approved = [{"state": "APPROVED", "commit_id": "abcdef0123456789", "submitted_at": "2026-12-20T10:00:00Z"}]
+        _, out, _ = run(api(reviews=approved, edited="2026-12-20T10:05:00Z"))
         self.assertIn("edited after the approval", out)
-        _, out, _ = run(api(), "--event-action", "synchronize")
+
+    def test_an_edit_before_the_approval_is_not(self):
+        approved = [{"state": "APPROVED", "commit_id": "abcdef0123456789", "submitted_at": "2026-12-20T10:00:00Z"}]
+        _, out, _ = run(api(reviews=approved, edited="2026-12-20T09:55:00Z"))
+        self.assertNotIn("edited after the approval", out)
+        _, out, _ = run(api(reviews=approved, edited=None))
+        self.assertNotIn("edited after the approval", out)
+
+    def test_an_approval_of_an_older_commit_does_not_count(self):
+        approved = [{"state": "APPROVED", "commit_id": "0000000", "submitted_at": "2026-12-20T10:00:00Z"}]
+        _, out, _ = run(api(reviews=approved, edited="2026-12-20T10:05:00Z"))
         self.assertNotIn("edited after the approval", out)
 
     def test_the_json_holds_the_pack(self):

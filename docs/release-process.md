@@ -713,17 +713,18 @@ never removed: only the owner's approval accepts it.
   `.github/workflows/evidence.yml`, which uses the action pinned to a
   commit.
 - **Main's scripts, never the pull request's** (principle 3): the
-  workflow runs on `pull_request_target`, which takes the workflow, its
-  pin and the adapter from main. The pull request's commits are read as
-  data only, with git and the API; no code from them runs. That is what
-  keeps the trigger safe, as anyone can open a pull request on a public
-  repository: the job may write a comment and a commit status, nothing
-  else, and runs nothing the pull request wrote. A change to the
-  evidence, its adapter or its workflow is a process change (P1), and
-  takes effect only once merged.
-- **When:** at each push, at each edit of the description, and again
-  when CI finishes (`workflow_run`, which also runs main's workflow), so
-  the verification shows the head commit's final results.
+  workflow runs on `workflow_run`, which takes the workflow, its pin and
+  the adapter from main. A tiny workflow on `pull_request`,
+  `evidence-trigger`, with no permissions and no steps of substance,
+  runs at each push and each edit of the description; when it
+  completes, and when CI completes, main's evidence workflow runs. The
+  pull request's commits are read as data only, through the API; no code
+  from them runs, so the job may safely write its comment and its commit
+  status, and nothing else. A pull request that changes or removes the
+  trigger stops only its own pack: `evidence` stays missing, which blocks
+  it once the check is required. A change to the evidence, its adapter
+  or its workflows is a process change (P1), and takes effect only once
+  merged.
 - **Where:** one comment on the pull request, edited in place rather
   than added, so a push doesn't notify the owner twice; the job's
   summary; the JSON as an artifact. The pack names the commit it was
@@ -763,15 +764,19 @@ never removed: only the owner's approval accepts it.
 
 ### 14.6 Questions for the owner
 
-- **E. The trigger:** `pull_request_target`, as above, or a separate
-  workflow on `workflow_run` after CI, which also runs main's code but
-  only once CI is done, and is more to set up. **Recommended:**
-  `pull_request_target`, kept to the two permissions and to reading
-  data. Section 6.4 lists the trigger as a risk in workflows; this one
-  workflow is its reasoned exception, and the security delta names it.
+- **E. The trigger:** `pull_request_target`, or `workflow_run`.
+  **Decided with the plan:** `pull_request_target`. **Changed on
+  2026-12-20,** by the owner, to `workflow_run` after a trigger workflow
+  without permissions (14.3): the first live run showed that GitHub
+  blocks `pull_request_target` on public repositories by default, and
+  allowing it takes an Actions policy that lists every event any
+  workflow uses, and lifts the protection for all of them. With
+  `workflow_run`, GitHub's protection stays, no admin step is needed,
+  and main's workflow still computes the pack.
 - **F. The description edited after approval:** an edit doesn't dismiss
   an approval on GitHub, and the squash takes the description as its
-  message. The pack is computed again, and names the edit, but the
+  message. The pack is computed again, and names the edit (it compares
+  the time of the description's last edit with the approval's), but the
   approval stands. **Recommended:** accept it for now, with the agent's
   rule not to edit an approved description; the release workflow of
   phase 5 can compare the approved and the merged text.

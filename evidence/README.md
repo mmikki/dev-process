@@ -83,12 +83,13 @@ and need neither areas nor an explanation.
    GH_TOKEN=$(gh auth token) python3 -I evidence/pack.py --repo OWNER/REPO --pr N --config-file evidence.toml
    ```
 
-2. **The workflow:** copy [workflow.yml](workflow.yml) as
-   `.github/workflows/evidence.yml`, put the project's CI workflow's name
-   in `workflows:`, and replace `COMMIT` with the full commit of
-   dev-process to use.
+2. **The workflows:** copy [trigger.yml](trigger.yml) as
+   `.github/workflows/evidence-trigger.yml`, and [workflow.yml](workflow.yml)
+   as `.github/workflows/evidence.yml`; in the latter, put the project's
+   CI workflow's name in `workflows:` beside `evidence-trigger`, and
+   replace `COMMIT` with the full commit of dev-process to use.
 3. **The first pack** comes on the pull request after the one that adds
-   them: on `pull_request_target`, a workflow runs as main has it.
+   them: on `workflow_run`, a workflow runs as main has it.
 4. **The required check:** after a trial, add `evidence` to the ruleset
    on main, and to `.github/settings-expected.json`.
 
@@ -98,13 +99,18 @@ and need neither areas nor an explanation.
 |---|---|
 | [pack.py](pack.py) | Computes the pack through the API, writes it as Markdown and JSON, and keeps the comment and the status. 0 passes, 1 fails, 2 couldn't compute. Only Python's standard library. |
 | [compute/action.yml](compute/action.yml) | The action that runs it; finds the pull request on `workflow_run`; keeps the JSON as an artifact |
-| [workflow.yml](workflow.yml) | The workflow each project copies |
+| [trigger.yml](trigger.yml) | The workflow without permissions that runs on each push and edit, so that the evidence workflow follows |
+| [workflow.yml](workflow.yml) | The evidence workflow each project copies, on `workflow_run` |
 
-**Why `pull_request_target` is safe here:** it runs main's workflow with
-a token that can write, for any pull request, a stranger's included.
-That is dangerous when the job checks out the pull request and runs it.
-This one checks out nothing and runs nothing the pull request wrote: it
-reads the pull request through the API, as text. Its token may write a
-comment and a commit status, nothing else. A change that adds a checkout
-or a step to this workflow is a process change, flagged P1, and needs
-the owner's approval like any other.
+**Why it runs on `workflow_run`:** a workflow on `workflow_run` runs as
+main has it, with a token that can write, for any pull request, a
+stranger's included, so the pull request can't change what judges it.
+That would be dangerous if the job checked out the pull request and ran
+it; this one checks out nothing and runs nothing the pull request wrote:
+it reads the pull request through the API, as text, and its token may
+write a comment and a commit status, nothing else. A change that adds a
+checkout or a step to this workflow is a process change, flagged P1, and
+needs the owner's approval like any other. `pull_request_target` would
+do the same in one workflow, but GitHub blocks it on public
+repositories by default, and allowing it lifts that protection for every
+workflow (release-process.md, section 14.6, E).
