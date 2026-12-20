@@ -85,7 +85,7 @@ change, so a test moved from one file to another is neither.
 id = "G1"
 paths = ["tests/**.py"]
 removed = '^\s*(?:async\s+)?def\s+(test_\w+)'
-renames = true     # one removed and one added in the same block: renamed
+renames = true     # removed and added in one block pair up in order: renamed
 
 [[gates]]
 id = "G3"
