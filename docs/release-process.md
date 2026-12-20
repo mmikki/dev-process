@@ -901,6 +901,21 @@ own `ast` module, which reads the source as text and runs none of it:
 | C3 | red | A breaking change with no "Breaking" entry; `evidence` fails whatever the explanation says (section 6.2) |
 | C4 | amber | A public file changed in a way the extractor can't read |
 
+**As built for Python** (evidence/README.md, "The contract delta"):
+`evidence/contract.py`, with the adapter's `[contract.python]`. Two
+additions to the plan: the files the change didn't touch are read at
+the head when needed, so a method moved to a base class, a name
+re-exported from another module, or a record type emitted elsewhere
+isn't taken for removed; and a member whose base class can't be read
+may be inherited, so it is listed, not counted as breaking.
+Calibrated on tiny-test-harness #1 to #40: `TpmToken` in #20, the
+schema's version 3 → 4 in #22, `Mosquitto.reload` and its two record
+types in #35, all C1. One break: #10 made `Request.__init__` take a
+required `body`. Only the harness creates requests, but by the rule it
+breaks, so it would have needed a Breaking entry. #17 moved
+`DutProcess`'s log methods to a base class and `LogEvent` to another
+module, and shows neither as removed.
+
 ### 15.3 lean-c-iot-client under the pack
 
 Its adapter (`.github/evidence.toml`): the areas of section 6.1 (the

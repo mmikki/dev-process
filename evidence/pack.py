@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compute the evidence pack of a pull request (docs/release-process.md,
 sections 6, 14 and 15): the card, the change map, the intent, the
-verification, the gate log and the flags, and whether the agent's
+verification, the gate log, the contract delta and the flags, and whether the agent's
 explanation names every flag.
 
     pack.py --pr N                          # compute; print the pack
@@ -28,6 +28,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# contract.py, beside this file: -I leaves this directory off the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import contract as contract_delta  # noqa: E402
+
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 CONFIG = ".github/evidence.toml"
 CONTEXT = "evidence"
@@ -39,12 +43,15 @@ RED, AMBER = "red", "amber"
 LIGHT = {"green": "🟢", AMBER: "🟡", RED: "🔴", "none": "⚪"}
 
 # Flags that need no explanation: E1 is the rule itself; V2 goes away
-# when CI finishes, and the pack is computed again then.
-SELF_EXPLAINED = {"E1", "V2"}
+# when CI finishes, and the pack is computed again then; C3 fails
+# whatever the explanation says (section 6.2).
+SELF_EXPLAINED = {"E1", "V2", "C3"}
 
 
 class ApiError(Exception):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 # GitHub's API answers a server error now and then (a 503 cost
 # tiny-test-harness #33 its pack): a read is tried again after a wait.
@@ -88,7 +95,7 @@ def request(method, path, token, body=None):
     try:
         return fetch(req, retry=method == "GET" or path == "/graphql")
     except urllib.error.HTTPError as e:
-        raise ApiError(f"{method} {path}: {e.code} {e.reason}") from e
+        raise ApiError(f"{method} {path}: {e.code} {e.reason}", e.code) from e
 
 
 def get(path, token):
@@ -280,6 +287,9 @@ class Config:
             what: [glob_regex(p) for p in paths] for what, paths in data.get("cant_test", {}).items()
         }
         self.gates = [Gate(g) for g in data.get("gates", [])]
+        contract = data.get("contract", {})
+        self.changelog = contract.get("changelog", "CHANGELOG.md")
+        self.python = contract_delta.PythonContract(contract["python"], glob_regex) if "python" in contract else None
 
     def area_of(self, path):
         for name, patterns, _ in self.areas:
@@ -331,10 +341,11 @@ def parse_body(body):
 # The pack
 
 
-def compute(pr, files, commits, checks, config, edited_after_approval=False):
+def compute(pr, files, commits, checks, config, edited_after_approval=False, contract=None):
     """pr: number, head_sha, author, body. files: filename, additions,
     deletions. commits: sha, message. checks: name, state (success,
-    failure, pending or missing)."""
+    failure, pending or missing). contract: items, unread and
+    breaking_entry, from contract.py; None when no contract file changed."""
     dependabot = pr["author"] == DEPENDABOT
     body = parse_body(pr.get("body"))
     if dependabot:
@@ -399,6 +410,21 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False):
     if unread:
         flag(UNREAD, AMBER, "The gate log couldn't read the diff of: " + ", ".join(unread) + ".")
 
+    items = (contract or {}).get("items", [])
+    breaking = [i for i in items if i["breaks"]]
+    if [i for i in items if not i["breaks"]]:
+        n = collections.Counter(i["change"] for i in items if not i["breaks"])
+        counts = ", ".join(f"{v} {k}" for k, v in sorted(n.items()))
+        flag("C1", AMBER, f"The public API changed without breaking: {counts}.")
+    if breaking:
+        listed = "; ".join(f"`{i['key']}` {i['change']}" + (f" ({i['why']})" if i["why"] else "") for i in breaking)
+        if contract["breaking_entry"]:
+            flag("C2", RED, f"Breaking, with a Breaking entry in the CHANGELOG: {listed}.")
+        else:
+            flag("C3", RED, f"Breaking, with no Breaking entry in the CHANGELOG's Unreleased section: {listed}.")
+    if contract and contract["unread"]:
+        flag("C4", AMBER, "The contract couldn't be read from: " + ", ".join(contract["unread"]) + ".")
+
     needing = [f["id"] for f in flags if f["id"] not in SELF_EXPLAINED]
     unexplained = [] if dependabot else [i for i in needing if i not in body["explained"]]
     if unexplained:
@@ -422,7 +448,16 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False):
     else:
         gates = "green"
 
-    fails = [f["id"] for f in flags if f["id"] in ("I1", "E1")]
+    if not config.python:
+        contract_light = "none"
+    elif breaking:
+        contract_light = RED
+    elif items or (contract and contract["unread"]):
+        contract_light = AMBER
+    else:
+        contract_light = "green"
+
+    fails = [f["id"] for f in flags if f["id"] in ("I1", "C3", "E1")]
     return {
         "pr": pr["number"],
         "head_sha": pr["head_sha"],
@@ -447,6 +482,12 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False):
         },
         "commits": [{"sha": c["sha"], "message": c["message"].split("\n", 1)[0]} for c in commits],
         "flags": flags,
+        "contract": {
+            "light": contract_light,
+            "items": items,
+            "unread": (contract or {}).get("unread", []),
+            "breaking_entry": (contract or {}).get("breaking_entry", False),
+        },
         "explained": sorted(i for i in needing if i in body["explained"]),
         "needing_explanation": needing,
         "blind_spots": body["blind_spots"],
@@ -483,7 +524,7 @@ def card(r):
         f"**Intent:** {cell(r['intent'] or '(none)')}  ",
         f"**Areas:** {cell(areas)} · outside the plan: {cell(outside)}  ",
         f"{LIGHT[r['gates']]} gates {passed}/{len(r['checks'])}{gate_summary(r)}"
-        " · ⚪ contract · ⚪ boundaries · ⚪ security  ",
+        f" · {LIGHT[r['contract']['light']]} contract{contract_summary(r)} · ⚪ boundaries · ⚪ security  ",
         f"**Flags:** {reds} red, {ambers} amber · explained {len(r['explained'])}/{len(r['needing_explanation'])}"
         f" · {verdict}",
     ]
@@ -502,6 +543,39 @@ def gate_summary(r):
 
 
 SHOWN = 20  # items of each list in the gate log's section
+
+
+def contract_summary(r):
+    c = r["contract"]
+    if c["light"] == "none":
+        return ""
+    if not c["items"]:
+        return " unchanged"
+    n = collections.Counter(i["change"] for i in c["items"])
+    breaking = sum(i["breaks"] for i in c["items"])
+    parts = [f"{n[k]} {k}" for k in ("added", "changed", "removed") if n[k]]
+    return " " + ", ".join(parts) + (f", {breaking} breaking" if breaking else "")
+
+
+def render_contract(r):
+    c = r["contract"]
+    if c["light"] == "none":
+        return []
+    lines = ["", "<details><summary>Contract</summary>", ""]
+    if not (c["items"] or c["unread"]):
+        lines.append("- The public API didn't change.")
+    for i in c["items"][: SHOWN * 3]:
+        light = LIGHT[RED] if i["breaks"] else LIGHT[AMBER]
+        why = f": {cell(i['why'])}" if i["why"] else ""
+        lines.append(f"- {light} `{cell(i['key'])}` {i['change']}{why}")
+    if len(c["items"]) > SHOWN * 3:
+        lines.append(f"- and {len(c['items']) - SHOWN * 3} more")
+    if any(i["breaks"] for i in c["items"]):
+        entry = "has" if c["breaking_entry"] else "has **no**"
+        lines.append(f"- The CHANGELOG's Unreleased section {entry} Breaking entry.")
+    if c["unread"]:
+        lines.append(f"- {LIGHT[AMBER]} Not read: " + ", ".join(f"`{cell(p)}`" for p in c["unread"]))
+    return lines + ["", "</details>"]
 
 
 def render_gate_log(r):
@@ -569,6 +643,7 @@ def render(r):
     lines.append(f"- Blind spots, by the agent: {cell(r['blind_spots'] or '(not given)')}")
     lines += ["", "</details>"]
     lines += render_gate_log(r)
+    lines += render_contract(r)
     return "\n".join(lines) + "\n"
 
 
@@ -630,6 +705,60 @@ def edited_after_approval(repo, number, sha, token):
     return edited is not None and edited > min(approved)
 
 
+def read_text(repo, path, ref, token):
+    """A file's text at ref, or None where it doesn't exist."""
+    try:
+        item = get(f"/repos/{repo}/contents/{urllib.parse.quote(path)}?ref={ref}", token)
+    except ApiError as e:
+        if e.status == 404:
+            return None
+        raise
+    if item.get("encoding") != "base64":
+        raise ApiError(f"{path}: too large for the contents API")
+    return base64.b64decode(item["content"]).decode()
+
+
+def read_contract(repo, info, files, config, token):
+    """The contract delta's input, read at the merge base and the head:
+    None when no file the contract watches changed."""
+    python = config.python
+    if python is None or not any(python.watches(f["filename"]) for f in files):
+        return None
+    base = get(f"/repos/{repo}/compare/{info['base_sha']}...{info['head_sha']}", token)["merge_base_commit"]["sha"]
+    head = info["head_sha"]
+    sources, unread = {}, []
+    wanted = [f for f in files if python.watches(f["filename"]) and f["filename"].endswith(".py")]
+    if python.exports and python.exports not in {f["filename"] for f in wanted}:
+        wanted.append({"filename": python.exports, "status": "unchanged"})
+    for f in wanted:
+        path = f["filename"]
+        old_path = f.get("previous_filename", path)
+        try:
+            before = None if f.get("status") == "added" else read_text(repo, old_path, base, token)
+            after = None if f.get("status") == "removed" else read_text(repo, path, head, token)
+        except ApiError as e:
+            if "too large" not in str(e):
+                raise
+            unread.append(path)
+            continue
+        sources[path] = (before, after)
+
+    def heads():
+        tree = get(f"/repos/{repo}/git/trees/{head}?recursive=1", token)["tree"]
+        paths = [
+            t["path"] for t in tree if t["type"] == "blob" and t["path"].endswith(".py") and python.watches(t["path"])
+        ]
+        return {p: read_text(repo, p, head, token) or "" for p in paths}
+
+    items, not_parsed = contract_delta.delta(sources, python, heads)
+    changelog = read_text(repo, config.changelog, head, token)
+    return {
+        "items": items,
+        "unread": unread + not_parsed,
+        "breaking_entry": contract_delta.breaking_entry(changelog),
+    }
+
+
 def read_config(args, token):
     if args.config_file:
         with open(args.config_file, "rb") as f:
@@ -644,6 +773,7 @@ def collect(args, token):
     info = {
         "number": pr["number"],
         "head_sha": pr["head"]["sha"],
+        "base_sha": pr["base"]["sha"],
         "author": pr["user"]["login"],
         "body": pr.get("body") or "",
     }
@@ -656,6 +786,10 @@ def collect(args, token):
     checks = check_states(args.repo, info["head_sha"], names, token)
     edited = edited_after_approval(args.repo, args.pr, info["head_sha"], token)
     return info, files, commits, checks, edited
+
+
+def collect_contract(args, info, files, config, token):
+    return read_contract(args.repo, info, files, config, token)
 
 
 def post(args, r, text, token):
@@ -693,10 +827,11 @@ def main():
     try:
         config = read_config(args, token)
         info, files, commits, checks, edited = collect(args, token)
+        contract = collect_contract(args, info, files, config, token)
     except Exception as e:  # reported as an error, never as a pass
         print(f"The evidence couldn't be computed for #{args.pr}: {e}", file=sys.stderr)
         return 2
-    r = compute(info, files, commits, checks, config, edited)
+    r = compute(info, files, commits, checks, config, edited, contract)
     text = render(r)
     print(text, end="")
     if args.markdown:
