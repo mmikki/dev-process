@@ -235,9 +235,7 @@ class Rendering(unittest.TestCase):
 
 # The gate log (section 15.1)
 
-GATES = pack.Config(
-    tomllib.loads(
-        r"""
+GATES_TOML = r"""
 [areas.tests]
 paths = ["tests/**"]
 
@@ -277,8 +275,7 @@ id = "G6"
 paths = [".github/workflows/*.yml"]
 removed = '^  ([a-z][\w-]*):\s*$'
 """
-    )
-)
+GATES = pack.Config(tomllib.loads(GATES_TOML))
 
 
 def patched(path, patch):
@@ -422,6 +419,96 @@ class GateLog(unittest.TestCase):
                 pack.Config({"gates": [rule]})
 
 
+
+# Decision D: the acknowledgement (section 15.4)
+
+LOWERED = patched("scripts/check_coverage.py", "@@ -1,1 +1,1 @@\n-TARGET = 90.0\n+TARGET = 85")
+EXPLAINED = "Intent: a plan\nAreas: scripts\n\n## Explanation\n\n- P1: the floor.\n- G3: lowered on purpose.\n"
+
+
+def approval(body, association="OWNER", login="owner"):
+    return {"login": login, "association": association, "body": body}
+
+
+def acked(approved=None, changed=(LOWERED,), body=EXPLAINED):
+    return pack.compute(pr(body), list(changed), COMMITS, GREEN, GATES, approval=approved)
+
+
+class Acknowledgement(unittest.TestCase):
+    def test_a_red_gate_in_the_process_tier_awaits_the_ack(self):
+        r = acked()
+        self.assertEqual(r["tier"], "process")
+        self.assertIn("D1", ids(r))
+        self.assertEqual(r["fails_on"], ["D1"])
+        self.assertIn("Approve with `ack G3`", next(f["text"] for f in r["flags"] if f["id"] == "D1"))
+        self.assertIn("approve with `ack G3`", pack.render(r))
+        self.assertIn("awaits the approval with `ack G3`", pack.status_description(r))
+
+    def test_the_owners_approval_naming_it_passes(self):
+        r = acked(approval("Looks right.\n\nack G3"))
+        self.assertNotIn("D1", ids(r))
+        self.assertTrue(r["passes"])
+        self.assertIn("Acknowledged by owner: G3.", pack.render(r))
+
+    def test_the_ack_is_read_loosely(self):
+        for body in ("ACK: g3", "ack G3, C2", "fine; Ack g3 g1", "ack G1,G3"):
+            with self.subTest(body=body):
+                self.assertTrue(acked(approval(body))["passes"])
+
+    def test_an_approval_that_does_not_name_it_fails_and_says_so(self):
+        r = acked(approval("ack G1"))
+        self.assertEqual(r["fails_on"], ["D1"])
+        self.assertIn("The approval by owner doesn't name: G3", next(f["text"] for f in r["flags"] if f["id"] == "D1"))
+        self.assertFalse(acked(approval("LGTM, acknowledged G3"))["passes"])
+
+    def test_only_the_owners_association_can_acknowledge(self):
+        r = acked(approval("ack G3", association="COLLABORATOR", login="mmikki-agent"))
+        self.assertEqual(r["fails_on"], ["D1"])
+        self.assertIn("Not yet approved", next(f["text"] for f in r["flags"] if f["id"] == "D1"))
+
+    def test_who_can_acknowledge_comes_from_the_adapter(self):
+        config = pack.Config({**tomllib.loads(GATES_TOML), "ack": {"by": ["MEMBER"]}})
+        r = pack.compute(pr(EXPLAINED), [LOWERED], COMMITS, GREEN, config, approval=approval("ack G3", "MEMBER"))
+        self.assertTrue(r["passes"])
+        r = pack.compute(pr(EXPLAINED), [LOWERED], COMMITS, GREEN, config, approval=approval("ack G3"))
+        self.assertFalse(r["passes"])
+
+    def test_outside_the_process_tier_a_red_gate_needs_only_the_explanation(self):
+        removed = patched("tests/test_a.py", "@@ -5,1 +5,0 @@\n-def test_one():")
+        body = "Intent: a plan\nAreas: tests\n\n## Explanation\n\n- G1: moved.\n"
+        r = acked(changed=(removed,), body=body)
+        self.assertEqual(r["tier"], "normal")
+        self.assertNotIn("D1", ids(r))
+        self.assertTrue(r["passes"])
+
+    def test_a_process_change_without_red_flags_needs_no_ack(self):
+        raised = patched("scripts/check_coverage.py", "@@ -1,1 +1,1 @@\n-TARGET = 90.0\n+TARGET = 92")
+        r = acked(changed=(raised,), body="Intent: a plan\nAreas: scripts\n\n## Explanation\n\n- P1: raised.\n")
+        self.assertEqual(r["ack"]["needed"], [])
+        self.assertTrue(r["passes"])
+        self.assertNotIn("🔏", pack.render(r))
+
+    def test_d1_needs_no_explanation(self):
+        self.assertNotIn("E1", ids(acked()))
+
+
+class LatestApproval(unittest.TestCase):
+    def review(self, state, sha, at, body="", association="OWNER"):
+        return {"state": state, "commit_id": sha, "submitted_at": at, "body": body,
+                "user": {"login": "owner"}, "author_association": association}
+
+    def test_the_latest_approval_of_the_head_commit_counts(self):
+        reviews = [
+            self.review("APPROVED", "head", "2026-12-20T10:00:00Z", "ack G3"),
+            self.review("APPROVED", "head", "2026-12-20T11:00:00Z", "ok"),
+            self.review("APPROVED", "old", "2026-12-20T12:00:00Z", "ack G1"),
+            self.review("COMMENTED", "head", "2026-12-20T13:00:00Z", "ack G2"),
+        ]
+        self.assertEqual(pack.latest_approval(reviews, "head"), {"login": "owner", "association": "OWNER", "body": "ok"})
+
+    def test_none_without_an_approval_of_the_head(self):
+        self.assertIsNone(pack.latest_approval([self.review("APPROVED", "old", "1")], "head"))
+
 # main() against a fake API
 
 REPO = "owner/project"
@@ -490,6 +577,10 @@ CONFIG_FILE = Path(_dir.name) / "evidence.toml"
 CONFIG_FILE.write_text('[areas.core]\npaths = ["src/**"]\n\n[areas.tests]\npaths = ["tests/**"]\n')
 
 
+def approved_review(sha):
+    return {"state": "APPROVED", "commit_id": sha, "submitted_at": "2026-12-20T10:00:00Z", "user": {"login": "owner"}}
+
+
 class Main(unittest.TestCase):
     def test_the_required_checks_come_from_the_rules_without_its_own(self):
         status, out, _ = run(api())
@@ -533,19 +624,19 @@ class Main(unittest.TestCase):
         self.assertIn("fails on I1", writes[1][2]["description"])
 
     def test_an_edit_after_the_approval_of_the_head_is_shown(self):
-        approved = [{"state": "APPROVED", "commit_id": "abcdef0123456789", "submitted_at": "2026-12-20T10:00:00Z"}]
+        approved = [approved_review("abcdef0123456789")]
         _, out, _ = run(api(reviews=approved, edited="2026-12-20T10:05:00Z"))
         self.assertIn("edited after the approval", out)
 
     def test_an_edit_before_the_approval_is_not(self):
-        approved = [{"state": "APPROVED", "commit_id": "abcdef0123456789", "submitted_at": "2026-12-20T10:00:00Z"}]
+        approved = [approved_review("abcdef0123456789")]
         _, out, _ = run(api(reviews=approved, edited="2026-12-20T09:55:00Z"))
         self.assertNotIn("edited after the approval", out)
         _, out, _ = run(api(reviews=approved, edited=None))
         self.assertNotIn("edited after the approval", out)
 
     def test_an_approval_of_an_older_commit_does_not_count(self):
-        approved = [{"state": "APPROVED", "commit_id": "0000000", "submitted_at": "2026-12-20T10:00:00Z"}]
+        approved = [approved_review("0000000")]
         _, out, _ = run(api(reviews=approved, edited="2026-12-20T10:05:00Z"))
         self.assertNotIn("edited after the approval", out)
 

@@ -44,8 +44,13 @@ LIGHT = {"green": "🟢", AMBER: "🟡", RED: "🔴", "none": "⚪"}
 
 # Flags that need no explanation: E1 is the rule itself; V2 goes away
 # when CI finishes, and the pack is computed again then; C3 fails
-# whatever the explanation says (section 6.2).
-SELF_EXPLAINED = {"E1", "V2", "C3"}
+# whatever the explanation says (section 6.2); D1 is the owner's.
+SELF_EXPLAINED = {"E1", "V2", "C3", "D1"}
+
+# Decision D (section 15.4): in the process tier, these red flags need
+# the approval of the head commit to name them: `ack G1, C2`.
+NEEDS_ACK = {"G1", "G2", "G3", "G4", "G5", "G6", "C2"}
+ACK = re.compile(r"\back\b[:\s]*((?:[A-Z]\d+\b[\s,]*)+)", re.I)
 
 
 class ApiError(Exception):
@@ -287,6 +292,8 @@ class Config:
             what: [glob_regex(p) for p in paths] for what, paths in data.get("cant_test", {}).items()
         }
         self.gates = [Gate(g) for g in data.get("gates", [])]
+        # Whose approval can acknowledge: the review's author_association.
+        self.ack_by = set(data.get("ack", {}).get("by", ["OWNER"]))
         contract = data.get("contract", {})
         self.changelog = contract.get("changelog", "CHANGELOG.md")
         self.python = contract_delta.PythonContract(contract["python"], glob_regex) if "python" in contract else None
@@ -341,11 +348,24 @@ def parse_body(body):
 # The pack
 
 
-def compute(pr, files, commits, checks, config, edited_after_approval=False, contract=None):
+def acknowledged(approval, config):
+    """The flag IDs an approval names in `ack ...`, if its author may
+    acknowledge; None if there is no such approval."""
+    if not approval or approval.get("association") not in config.ack_by:
+        return None
+    named = set()
+    for m in ACK.finditer(approval.get("body") or ""):
+        named |= {i.upper() for i in re.findall(r"[A-Za-z]\d+", m.group(1))}
+    return named
+
+
+def compute(pr, files, commits, checks, config, edited_after_approval=False, contract=None, approval=None):
     """pr: number, head_sha, author, body. files: filename, additions,
     deletions. commits: sha, message. checks: name, state (success,
     failure, pending or missing). contract: items, unread and
-    breaking_entry, from contract.py; None when no contract file changed."""
+    breaking_entry, from contract.py; None when no contract file changed.
+    approval: the latest approval of the head commit: login,
+    association, body; None if there is none."""
     dependabot = pr["author"] == DEPENDABOT
     body = parse_body(pr.get("body"))
     if dependabot:
@@ -425,12 +445,23 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False, con
     if contract and contract["unread"]:
         flag("C4", AMBER, "The contract couldn't be read from: " + ", ".join(contract["unread"]) + ".")
 
+    process_tier = bool(process) or dependabot
+    to_ack = [f["id"] for f in flags if process_tier and f["light"] == RED and f["id"] in NEEDS_ACK]
+    acked = acknowledged(approval, config)
+    missing_ack = [i for i in to_ack if acked is None or i not in acked]
+    if missing_ack:
+        if acked is None:
+            why = "Not yet approved, by an approval that can acknowledge"
+        else:
+            why = f"The approval by {approval['login']} doesn't name"
+        flag("D1", RED, f"{why}: {', '.join(missing_ack)}. Approve with `ack {', '.join(missing_ack)}`.")
+
     needing = [f["id"] for f in flags if f["id"] not in SELF_EXPLAINED]
     unexplained = [] if dependabot else [i for i in needing if i not in body["explained"]]
     if unexplained:
         flag("E1", RED, "The explanation doesn't name: " + ", ".join(unexplained) + ".")
 
-    if process or dependabot:
+    if process_tier:
         tier = "process"
     elif sensitive:
         tier = "high"
@@ -457,7 +488,7 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False, con
     else:
         contract_light = "green"
 
-    fails = [f["id"] for f in flags if f["id"] in ("I1", "C3", "E1")]
+    fails = [f["id"] for f in flags if f["id"] in ("I1", "C3", "D1", "E1")]
     return {
         "pr": pr["number"],
         "head_sha": pr["head_sha"],
@@ -487,6 +518,11 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False, con
             "items": items,
             "unread": (contract or {}).get("unread", []),
             "breaking_entry": (contract or {}).get("breaking_entry", False),
+        },
+        "ack": {
+            "needed": to_ack,
+            "missing": missing_ack,
+            "by": approval["login"] if approval and acked is not None else None,
         },
         "explained": sorted(i for i in needing if i in body["explained"]),
         "needing_explanation": needing,
@@ -528,6 +564,11 @@ def card(r):
         f"**Flags:** {reds} red, {ambers} amber · explained {len(r['explained'])}/{len(r['needing_explanation'])}"
         f" · {verdict}",
     ]
+    ack = r["ack"]
+    if ack["missing"]:
+        lines += ["", f"🔏 **Needs your acknowledgement:** approve with `ack {', '.join(ack['missing'])}`."]
+    elif ack["needed"]:
+        lines += ["", f"🔏 Acknowledged by {cell(ack['by'])}: {', '.join(ack['needed'])}."]
     if r["edited_after_approval"]:
         lines += ["", "⚠️ **The description was edited after the approval of this commit.**"]
     if r["files_incomplete"]:
@@ -651,6 +692,8 @@ def status_description(r):
     n = len(r["flags"])
     if r["passes"]:
         return f"{r['tier']} risk; {n} flag(s), each explained or not needing it"
+    if r["fails_on"] == ["D1"]:
+        return f"{r['tier']} risk; awaits the approval with `ack {', '.join(r['ack']['missing'])}`"
     return f"{r['tier']} risk; fails on {', '.join(r['fails_on'])}"
 
 
@@ -688,11 +731,19 @@ query($owner: String!, $name: String!, $number: Int!) {
 }"""
 
 
-def edited_after_approval(repo, number, sha, token):
+def latest_approval(reviews, sha):
+    """The latest approval of the head commit: login, association, body."""
+    approvals = [r for r in reviews if r["state"] == "APPROVED" and r["commit_id"] == sha]
+    if not approvals:
+        return None
+    r = max(approvals, key=lambda r: r["submitted_at"])
+    return {"login": r["user"]["login"], "association": r.get("author_association"), "body": r.get("body") or ""}
+
+
+def edited_after_approval(repo, number, sha, token, reviews):
     """Whether the description was edited after an approval of the head
     commit: GitHub keeps the approval, and the squash takes the
     description as its message (section 14.6, F)."""
-    reviews = get_all(f"/repos/{repo}/pulls/{number}/reviews", token)
     approved = [r["submitted_at"] for r in reviews if r["state"] == "APPROVED" and r["commit_id"] == sha]
     if not approved:
         return False
@@ -784,7 +835,9 @@ def collect(args, token):
     ]
     names = required_checks(args.repo, pr["base"]["ref"], token)
     checks = check_states(args.repo, info["head_sha"], names, token)
-    edited = edited_after_approval(args.repo, args.pr, info["head_sha"], token)
+    reviews = get_all(f"/repos/{args.repo}/pulls/{args.pr}/reviews", token)
+    edited = edited_after_approval(args.repo, args.pr, info["head_sha"], token, reviews)
+    info["approval"] = latest_approval(reviews, info["head_sha"])
     return info, files, commits, checks, edited
 
 
@@ -831,7 +884,7 @@ def main():
     except Exception as e:  # reported as an error, never as a pass
         print(f"The evidence couldn't be computed for #{args.pr}: {e}", file=sys.stderr)
         return 2
-    r = compute(info, files, commits, checks, config, edited, contract)
+    r = compute(info, files, commits, checks, config, edited, contract, info.get("approval"))
     text = render(r)
     print(text, end="")
     if args.markdown:

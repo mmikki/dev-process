@@ -30,12 +30,17 @@ owner approves; the agent works under its own GitHub account,
   Blind spots: <what couldn't be checked, or "none">
   ```
 
-  The explanation names every flag the pack raises but E1 and V2; a
+  The explanation names every flag the pack raises but E1, V2, C3
+  and D1; a
   flag is explained, never argued away. Use the same format where a
   project has no pack yet. End the description with the Claude Code
   line.
 - **Read the pack** once it appears: a flag not foreseen, or `evidence`
-  red, is fixed or explained before the owner is asked to approve.
+  red, is fixed or explained before the owner is asked to approve. The
+  one red that stays is D1: a process-tier change with a weakened gate
+  or a breaking change awaits the owner's approval with `ack` and the
+  flags' IDs. Tell the owner the line to write; never write it, in a
+  review or anywhere else.
 - **On opening it:** turn on auto-merge (`gh pr merge N --auto
   --squash`) and request the owner's review through the REST API (`gh
   api -X POST repos/mmikki/REPO/pulls/N/requested_reviewers -f
