@@ -1,2 +1,27 @@
 # dev-process
-The development and release process shared by mmikki's projects: evidence-based approval, and the tools that enforce it
+
+The development and release process shared by mmikki's projects,
+[lean-c-iot-client](https://github.com/mmikki/lean-c-iot-client) and
+[tiny-test-harness](https://github.com/mmikki/tiny-test-harness), and the
+tools that enforce it.
+
+The idea: changes are made by an AI agent under its own account, and
+approved by the owner, on the phone, from evidence. The approval counts,
+not pressing a button: GitHub merges an approved, green pull request by
+itself, and nothing reaches main otherwise.
+
+| What | Where |
+|---|---|
+| The process, why it is built so, and its rollout | [docs/release-process.md](docs/release-process.md) |
+| The rules for the agent's sessions, which each project's `CLAUDE.md` imports | [docs/agent-rules.md](docs/agent-rules.md) |
+| The watcher: an issue when a repository's settings or rulesets change | [settings/](settings/README.md) |
+
+Projects use the tools pinned to a full commit of this repository, and
+move the pin in a pull request of their own; a change here reaches no
+project by itself.
+
+This repository follows the process too: changes come as pull requests,
+approved by the owner, and its own settings are watched
+([.github/settings-expected.json](.github/settings-expected.json)).
+
+Licensed under Apache-2.0 ([LICENSE](LICENSE)).

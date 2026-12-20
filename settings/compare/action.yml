@@ -1,0 +1,50 @@
+# Compares the repository's settings and rulesets on GitHub with its
+# .github/settings-expected.json, read through the API at the commit the
+# workflow runs on, so no checkout is needed. Fails when they differ or
+# can't be read; its outputs feed settings/report either way.
+#
+# The token needs contents: read, nothing more.
+name: Compare the settings
+description: Compare a repository's settings and rulesets with .github/settings-expected.json
+inputs:
+  token:
+    description: A token that can read the repository
+    default: ${{ github.token }}
+  expected:
+    description: The file that says what the settings should be
+    default: .github/settings-expected.json
+outputs:
+  result:
+    description: same, differ or error
+    value: ${{ steps.compare.outputs.result }}
+  report:
+    description: The report, in Markdown
+    value: ${{ steps.compare.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - id: compare
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        EXPECTED: ${{ inputs.expected }}
+        SCRIPT: ${{ github.action_path }}/../watch_settings.py
+      run: |
+        set +e
+        python3 -I "$SCRIPT" --from-api --expected "$EXPECTED" --report "$RUNNER_TEMP/settings-report.md"
+        status=$?
+        set -e
+        case $status in
+            0) result=same ;;
+            1) result=differ ;;
+            *) result=error ;;
+        esac
+        cat "$RUNNER_TEMP/settings-report.md" >> "$GITHUB_STEP_SUMMARY"
+        {
+            echo "result=$result"
+            delimiter="EOF-$(openssl rand -hex 16)"
+            echo "report<<$delimiter"
+            cat "$RUNNER_TEMP/settings-report.md"
+            echo "$delimiter"
+        } >> "$GITHUB_OUTPUT"
+        exit $status

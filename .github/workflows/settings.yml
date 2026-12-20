@@ -1,0 +1,70 @@
+# The watcher of this repository itself: settings/workflow.yml, as each
+# project copies it, except that the comparison is this checkout's own
+# action, and a pull request that changes it runs it too.
+name: settings
+
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/settings-expected.json
+      - .github/workflows/settings.yml
+      - settings/**
+
+permissions: {}
+
+concurrency:
+  group: settings-${{ github.ref }}
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.compare.outputs.result }}
+      report: ${{ steps.compare.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: compare
+        uses: ./settings/compare
+
+  report:
+    needs: compare
+    if: always() && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.compare.outputs.result || 'error' }}
+          REPORT: ${{ needs.compare.outputs.report || 'The comparison failed before it could report; the run says why.' }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="The settings on GitHub differ from .github/settings-expected.json"
+          issue=$(gh issue list --state open --author "app/github-actions" \
+              --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ "$RESULT" = same ]; then
+              if [ -n "$issue" ]; then
+                  gh issue close "$issue" --comment "They match again: $RUN"
+              fi
+              exit 0
+          fi
+          mark="<!-- report $(printf '%s' "$REPORT" | sha256sum | cut -c1-16) -->"
+          body=$(printf '%s\n\n%s\n\n@%s, from %s\n' "$mark" "$REPORT" "$OWNER" "$RUN")
+          if [ -z "$issue" ]; then
+              gh issue create --title "$title" --body "$body"
+          elif ! gh issue view "$issue" --json body,comments \
+                  --jq '[.body, .comments[].body] | join("\n")' | grep -qF "$mark"; then
+              gh issue comment "$issue" --body "$body"
+          fi
