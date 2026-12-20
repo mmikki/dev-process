@@ -535,7 +535,7 @@ evidence, and the agent tags an approved release as maintaining.md says.
   refused.
 - A changed setting makes the watcher open an issue.
 
-### 13.5 The test, on 2026-12-19
+### 13.5 The tests, on 2026-12-19 and 2026-12-20
 
 Done on this plan's own pull request, lean-c-iot-client #1:
 
@@ -556,7 +556,7 @@ Done on this plan's own pull request, lean-c-iot-client #1:
 - **The rest,** after the agent's push of this section: the push
   dismisses the approval; unapproved, the pull request waits; approved
   on the phone, it merges by itself. Its merging is the last item.
-- **The watcher** comes in a pull request of its own, with its test.
+- **The watcher** came in pull requests of its own, tested below.
 
 What the test changed:
 
@@ -582,5 +582,43 @@ What the test changed:
   the failing run's count). A script through the real `TcpProxy` lost
   them 29 times in 300. Fixed in tiny-test-harness 0.10.1 (its #28), the
   first change and release made under this process; the Containerfile
-  uses it. It was most likely the flake of 0.4.0's release (api-design.md,
-  section 32.12).
+  uses it. It was most likely the flake of 0.4.0's release
+  (lean-c-iot-client's api-design.md, section 32.12).
+
+**The watcher, on 2026-12-20,** on dev-process, made for it that day
+(its #1), and then in both projects (lean-c-iot-client #3,
+tiny-test-harness #30), each approved on the phone and merged by itself:
+
+- **What Actions' token sees,** on dev-process #1's first run: the
+  rulesets, the collaborators and vulnerability reporting, but neither
+  the bypass lists nor the merge settings. The watcher counted those as
+  differences and failed, as it should with what it can't read; they are
+  now allowed to be hidden, and named in each report as not checked
+  (13.3).
+- **A changed rule opens an issue:** through `gh-owner`, after the
+  owner's confirmation, dev-process's ruleset was made stricter, a branch
+  having to be up to date before it merges: a change that weakens
+  nothing, even for the minutes of the test. The watcher, run by hand,
+  failed, and opened an issue (dev-process #2) naming the one setting,
+  expected and now, and mentioning the owner.
+- **Run again, unchanged,** it added no comment.
+- **Put back,** through `gh-owner`, the ruleset matched again; the
+  watcher passed and closed the issue, "They match again".
+- **Not shown by the test:** that the issue's notification reached the
+  owner's phone; GitHub sent it, and the owner checks the app.
+
+What it changed:
+
+- **A merge setting can't be the test:** switching off "delete branches"
+  was the plan, but the watcher can't see it with Actions' token.
+- **The hook refused reading `gh-owner`'s log** (`tail` on it), taking it
+  for a change. The command was not reworded; the owner reads the log
+  for now, and the hook stays as strict unless the owner widens it.
+- **`gh pr edit` and `gh pr view`** need the `read:org` scope too, like
+  `--add-reviewer`; the agent edits a pull request's description through
+  the REST API.
+
+Section 13.4 is met but for two items: a push to main with the owner's
+account, refused by the ruleset as it has no bypass, but not tried; and
+the owner's confirmations reaching the Claude app through Remote
+Control, not tried yet.
