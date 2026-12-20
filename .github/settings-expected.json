@@ -1,5 +1,12 @@
 {
   "may_be_hidden": [
+    "repository/allow_auto_merge",
+    "repository/allow_squash_merge",
+    "repository/allow_merge_commit",
+    "repository/allow_rebase_merge",
+    "repository/squash_merge_commit_title",
+    "repository/squash_merge_commit_message",
+    "repository/delete_branch_on_merge",
     "rulesets/Protect main/bypass_actors"
   ],
   "repository": {

@@ -10,10 +10,18 @@ section 13).
 their roles, private vulnerability reporting, and every ruleset: its
 enforcement, conditions and rules, each required check included.
 
-**What it can't:** a ruleset's bypass list, which Actions' token doesn't
-see; the file's `may_be_hidden` lists it, and the report says it wasn't
-checked. Look at it on GitHub after each change to a ruleset. Nor the
-security settings only an admin can read, such as secret scanning.
+**What Actions' token can't see,** found on dev-process's first pull
+request, on 2026-12-20: a ruleset's bypass list, and the merge settings
+(auto-merge, the merge methods, the squash message, deleting branches),
+which GitHub shows only to a token that can write. The file's
+`may_be_hidden` lists them: they are checked when the token sees them,
+as when run locally with the agent's token, and otherwise the report
+names them as not checked. The watcher's token stays read-only rather
+than gain write access to see them: the ruleset already allows only
+squash merges of approved pull requests, so a changed merge setting
+can't let a change through. Look at the bypass list on GitHub after each
+change to a ruleset. Nor does it see the security settings only an admin
+can read, such as secret scanning.
 
 ## In a project
 
@@ -27,8 +35,8 @@ security settings only an admin can read, such as secret scanning.
    ```
 
    The snapshot shows the bypass list as hidden: write `[]` there (or the
-   list as it is on GitHub), and list its path under `may_be_hidden`, as
-   in this repository's own file.
+   list as it is on GitHub). Copy `may_be_hidden` from this repository's
+   own file.
 3. Open the pull request: it runs the comparison, against GitHub, before
    the file lands.
 

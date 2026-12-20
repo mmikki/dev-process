@@ -508,6 +508,13 @@ the phone:
   Actions' own token can have. Whether that token also sees the bypass
   lists is tried when the watcher is built; if not, the watcher shows
   them as unknown, and an empty list is checked by the owner once.
+  **Tried on 2026-12-20,** on dev-process's first pull request: with
+  `contents: read`, Actions' token sees the rulesets, the collaborators
+  and vulnerability reporting, but neither the bypass lists nor the
+  merge settings. The watcher stays read-only and names both as not
+  checked: the ruleset already allows only squash merges of approved
+  pull requests, so no merge setting can let a change through
+  ([settings/README.md](../settings/README.md)).
 - **The written rules:** `CONTRIBUTING.md` and maintaining.md, in both,
   say how a change and a release go now; each pull request begins with
   `Intent:`; at most three are open at a time. lean-c-iot-client gets a
