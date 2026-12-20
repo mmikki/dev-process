@@ -1,0 +1,66 @@
+# Computes the evidence pack of a pull request with pack.py, and keeps it
+# as the pull request's comment, the commit status `evidence`, the job's
+# summary and a JSON artifact. Everything is read through the API; no code
+# from the pull request runs, which is what makes it safe on
+# pull_request_target (docs/release-process.md, section 14.3).
+#
+# The token needs contents: read, checks: read, pull-requests: write and
+# statuses: write, nothing more.
+name: Compute the evidence pack
+description: The evidence pack of a pull request, as a comment and the status `evidence`
+inputs:
+  token:
+    description: The token
+    default: ${{ github.token }}
+  pr:
+    description: The pull request; on workflow_run, found from the head commit when not given
+    default: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+  head-sha:
+    description: On workflow_run, the commit CI ran on
+    default: ${{ github.event.workflow_run.head_sha }}
+  config:
+    description: The adapter, read from GITHUB_SHA (main's, on pull_request_target and workflow_run)
+    default: .github/evidence.toml
+runs:
+  using: composite
+  steps:
+    - id: pack
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        CONFIG: ${{ inputs.config }}
+        EVENT_ACTION: ${{ github.event.action }}
+        SCRIPT: ${{ github.action_path }}/../pack.py
+        RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        pr="$PR"
+        if [ -z "$pr" ] && [ -n "$HEAD_SHA" ]; then
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" --jq '.[0].number // empty')
+        fi
+        if [ -z "$pr" ]; then
+            echo "No pull request for this run: nothing to compute." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+        fi
+        echo "pr=$pr" >> "$GITHUB_OUTPUT"
+        set +e
+        python3 -I "$SCRIPT" --pr "$pr" --config "$CONFIG" --event-action "$EVENT_ACTION" \
+            --markdown "$RUNNER_TEMP/evidence.md" --json "$RUNNER_TEMP/evidence.json" \
+            --post --run-url "$RUN"
+        status=$?
+        set -e
+        if [ -f "$RUNNER_TEMP/evidence.md" ]; then
+            cat "$RUNNER_TEMP/evidence.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        # 0 passes and 1 fails: the status says which. 2: not computed,
+        # so no status, and the required check stays missing.
+        [ "$status" -le 1 ]
+
+    - if: steps.pack.outputs.pr != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: evidence-pr-${{ steps.pack.outputs.pr }}
+        path: ${{ runner.temp }}/evidence.json
+        if-no-files-found: ignore
+        retention-days: 90
