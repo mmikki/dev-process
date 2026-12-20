@@ -1,8 +1,9 @@
 # Computes the evidence pack of a pull request with pack.py, and keeps it
 # as the pull request's comment, the commit status `evidence`, the job's
-# summary and a JSON artifact. Everything is read through the API; no code
-# from the pull request runs, which is what makes it safe on
-# pull_request_target (docs/release-process.md, section 14.3).
+# summary and a JSON artifact. Run it on workflow_run, after the
+# project's evidence-trigger workflow or CI: main's workflow, main's pin,
+# main's adapter. Everything is read through the API; nothing from the
+# pull request runs (docs/release-process.md, section 14.3).
 #
 # The token needs contents: read, checks: read, pull-requests: write and
 # statuses: write, nothing more.
@@ -13,13 +14,13 @@ inputs:
     description: The token
     default: ${{ github.token }}
   pr:
-    description: The pull request; on workflow_run, found from the head commit when not given
-    default: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+    description: The pull request; found from the head commit when not given (a fork's)
+    default: ${{ github.event.workflow_run.pull_requests[0].number }}
   head-sha:
-    description: On workflow_run, the commit CI ran on
+    description: The commit the triggering workflow ran on
     default: ${{ github.event.workflow_run.head_sha }}
   config:
-    description: The adapter, read from GITHUB_SHA (main's, on pull_request_target and workflow_run)
+    description: The adapter, read at GITHUB_SHA, main's on workflow_run
     default: .github/evidence.toml
 runs:
   using: composite
@@ -31,21 +32,23 @@ runs:
         PR: ${{ inputs.pr }}
         HEAD_SHA: ${{ inputs.head-sha }}
         CONFIG: ${{ inputs.config }}
-        EVENT_ACTION: ${{ github.event.action }}
         SCRIPT: ${{ github.action_path }}/../pack.py
         RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
         pr="$PR"
         if [ -z "$pr" ] && [ -n "$HEAD_SHA" ]; then
-            pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" --jq '.[0].number // empty')
+            # A fork's pull request isn't listed on workflow_run: find it
+            # by its head commit, among the open ones.
+            pr=$(gh api "search/issues?q=repo:$GITHUB_REPOSITORY+is:pr+is:open+$HEAD_SHA" \
+                --jq '.items[0].number // empty')
         fi
         if [ -z "$pr" ]; then
-            echo "No pull request for this run: nothing to compute." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "No open pull request for this run: nothing to compute." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
         fi
         echo "pr=$pr" >> "$GITHUB_OUTPUT"
         set +e
-        python3 -I "$SCRIPT" --pr "$pr" --config "$CONFIG" --event-action "$EVENT_ACTION" \
+        python3 -I "$SCRIPT" --pr "$pr" --config "$CONFIG" \
             --markdown "$RUNNER_TEMP/evidence.md" --json "$RUNNER_TEMP/evidence.json" \
             --post --run-url "$RUN"
         status=$?
