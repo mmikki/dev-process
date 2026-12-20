@@ -622,3 +622,168 @@ Section 13.4 is met but for two items: a push to main with the owner's
 account, refused by the ruleset as it has no bypass, but not tried; and
 the owner's confirmations reaching the Claude app through Remote
 Control, not tried yet.
+
+## 14. Phase 2: the first evidence pack
+
+The plan of rollout phase 2 (section 11), for the owner's approval. It
+builds the first part of section 6's pack, on tiny-test-harness only:
+the card, the change map without its diagram, the intent check, the
+verification, and the check of the agent's explanation. The contract,
+boundaries and security come in phases 3 and 4, and the card shows them
+as not yet computed until then.
+
+### 14.1 What the pack shows
+
+**The card,** at the top of a single comment on the pull request:
+
+```
+Intent: docs/maintaining.md, section 5 (the 0.11.0 row)    risk: normal
+Areas: proxy ▲ tests ▲ docs ▲          outside the plan: none
+🟢 gates 8/8         ⚪ contract  ⚪ boundaries  ⚪ security
+Flags: 1 amber, 0 red             explained: 1/1
+```
+
+Below the card, folded away:
+
+- **The change map:** a table per area of the files, lines added and
+  removed, and the area's markers: sensitive (TLS, PKCS#11, the TPM,
+  what parses the network's data), process (the workflows, `check.sh`,
+  the coverage floors, the evidence configuration), the public API.
+  The Mermaid diagram of section 6.1 waits for the boundary delta of
+  phase 4, which gives it its edges.
+- **The intent:** the plan the description names, the areas it names,
+  and each commit, by its message.
+- **The verification:** each required check of the head commit, with
+  its result; what CI can't test, when the change touches its area
+  (real boards, arm64, a real TPM); and the blind spots the agent lists.
+- **The flags,** each with an ID, a light and a line on why.
+
+**The risk tier,** computed from the areas: **low** for documents only;
+**normal**; **high** when a sensitive area is touched; **process** when
+a process area is. Changes to tests count as normal, not low, until the
+gate log of phase 3 can tell a test added from a test weakened.
+
+**The flags of phase 2:**
+
+| ID | Light | When |
+|---|---|---|
+| I1 | red | The description doesn't begin with `Intent:` |
+| I2 | amber | The intent names no areas, so nothing can be outside the plan |
+| I3 | amber | An area touched that the intent doesn't name |
+| A1 | amber | A changed path in no area of the area map |
+| P1 | amber | A process area touched (the tier is process) |
+| S1 | amber | A sensitive area touched (the tier is high) |
+| V1 | red | A required check failed |
+| V2 | amber | A required check hasn't finished; the pack is computed again when it does |
+| V3 | amber | The change touches an area CI can't test |
+| E1 | red | The explanation doesn't name an amber or red flag |
+
+### 14.2 What the agent writes
+
+The description, as now, with two additions the pack reads:
+
+```
+Intent: <the plan>
+Areas: proxy, tests, docs
+
+... what changed, how it was checked ...
+
+## Explanation
+
+- I3: <why the change touches an area the plan didn't name>
+- V3: <what was checked instead of a real board>
+
+Blind spots: <what the agent couldn't check, or "none">
+```
+
+`Areas:` comes from the plan, which names the areas it expects to touch
+(section 4). The explanation names every amber and red flag but E1,
+whose rule is that the others are named. A flag can be explained,
+never removed: only the owner's approval accepts it.
+
+### 14.3 How it runs
+
+- **In dev-process:** `evidence/pack.py`, which computes the pack from
+  the base and head commits and the pull request's description, and
+  writes the comment, the job summary and a JSON file; its unit tests;
+  and an action, `evidence/compute`, as `settings/compare` is one.
+  Python's standard library only, as the watcher.
+- **In tiny-test-harness:** `.github/evidence.toml`, the adapter: the
+  areas as paths, their markers, and what CI can't test. And
+  `.github/workflows/evidence.yml`, which uses the action pinned to a
+  commit.
+- **Main's scripts, never the pull request's** (principle 3): the
+  workflow runs on `pull_request_target`, which takes the workflow, its
+  pin and the adapter from main. The pull request's commits are read as
+  data only, with git and the API; no code from them runs. That is what
+  keeps the trigger safe, as anyone can open a pull request on a public
+  repository: the job may write a comment and a commit status, nothing
+  else, and runs nothing the pull request wrote. A change to the
+  evidence, its adapter or its workflow is a process change (P1), and
+  takes effect only once merged.
+- **When:** at each push, at each edit of the description, and again
+  when CI finishes (`workflow_run`, which also runs main's workflow), so
+  the verification shows the head commit's final results.
+- **Where:** one comment on the pull request, edited in place rather
+  than added, so a push doesn't notify the owner twice; the job's
+  summary; the JSON as an artifact. The pack names the commit it was
+  computed for.
+- **A required check, `evidence`:** a commit status on the head commit.
+  It fails on I1, and on E1, that is, on any flag, amber or red, the
+  explanation doesn't name. It doesn't fail on flags explained: those
+  are for the owner to read and decide. (A failed CI check, V1, stays
+  red in CI's own required check whatever the explanation says.) Added to tiny-test-harness's ruleset
+  through `gh-owner` once the trial (14.4) is done.
+
+### 14.4 Testing it
+
+1. **Unit tests in dev-process,** on made-up changes: each flag, each
+   tier, an empty description, a path in no area, a huge diff.
+2. **Calibration on tiny-test-harness's history:** the pack computed for
+   its last ten merged pull requests (#20 to #30), run locally, so the
+   area map and the tiers are adjusted before the first live one. Those
+   that came before the process will show I1, as they should.
+3. **The phone:** a pack on a real pull request, read in GitHub's Android
+   app: whether the card's emoji, the tables and the folded sections show
+   as on the site (section 11 left it unverified). The layout is changed
+   until it reads well there.
+4. **Advisory first:** the check runs on three pull requests before it
+   becomes required.
+
+### 14.5 Done when
+
+- tiny-test-harness's pull requests get a pack, computed with main's
+  scripts, that reads well on the phone.
+- A missing `Intent:`, a failed check, and an unexplained flag each turn
+  `evidence` red; explaining the flag turns it green.
+- A pull request that changes the evidence's workflow is computed with
+  main's version, and shows P1.
+- `evidence` is a required check of tiny-test-harness's ruleset, and its
+  watcher's file says so.
+
+### 14.6 Questions for the owner
+
+- **E. The trigger:** `pull_request_target`, as above, or a separate
+  workflow on `workflow_run` after CI, which also runs main's code but
+  only once CI is done, and is more to set up. **Recommended:**
+  `pull_request_target`, kept to the two permissions and to reading
+  data. Section 6.4 lists the trigger as a risk in workflows; this one
+  workflow is its reasoned exception, and the security delta names it.
+- **F. The description edited after approval:** an edit doesn't dismiss
+  an approval on GitHub, and the squash takes the description as its
+  message. The pack is computed again, and names the edit, but the
+  approval stands. **Recommended:** accept it for now, with the agent's
+  rule not to edit an approved description; the release workflow of
+  phase 5 can compare the approved and the merged text.
+- **G. Dependabot's pull requests,** which can't write an intent:
+  **recommended:** the pack treats them as process-tier changes with
+  the intent "a dependency update", and their own I1 doesn't apply.
+
+### 14.7 Not in phase 2
+
+The contract delta and the gate log (phase 3), the boundary and security
+deltas and the diagram (phase 4), the trends and the release automation
+(phase 5), the weekly digest (section 8), the second opinion for high
+and process tiers (section 7), changed lines no test runs (section 6.5;
+it needs CI's coverage data as an artifact, which phase 3 brings for the
+gate log), lean-c-iot-client (once the pack works on tiny-test-harness).
