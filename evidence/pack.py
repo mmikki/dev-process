@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.parse
@@ -44,6 +45,30 @@ SELF_EXPLAINED = {"E1", "V2"}
 class ApiError(Exception):
     pass
 
+# GitHub's API answers a server error now and then (a 503 cost
+# tiny-test-harness #33 its pack): a read is tried again after a wait.
+RETRY_WAITS = (2, 5, 10)  # seconds before the second, third and fourth try
+TRANSIENT = {500, 502, 503, 504}
+
+
+def fetch(req, retry=True):
+    """The JSON answer to req, a read tried again on a server error or a
+    lost connection; a write (retry=False) is tried once."""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as e:
+            if not retry or wait is None or e.code not in TRANSIENT:
+                raise
+            why = f"{e.code} {e.reason}"
+        except (urllib.error.URLError, TimeoutError) as e:
+            if not retry or wait is None:
+                raise
+            why = str(e)
+        print(f"{req.get_method()} {req.full_url}: {why}; trying again in {wait} s", file=sys.stderr)
+        time.sleep(wait)
+
 
 def request(method, path, token, body=None):
     url = path if path.startswith("http") else API + path
@@ -60,8 +85,7 @@ def request(method, path, token, body=None):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            return json.load(response)
+        return fetch(req, retry=method == "GET" or path == "/graphql")
     except urllib.error.HTTPError as e:
         raise ApiError(f"{method} {path}: {e.code} {e.reason}") from e
 
