@@ -858,12 +858,15 @@ light, in green, with no flag: the owner sees the gates move both ways.
 **As built** (evidence/README.md, "The gate log"): the rules are
 `[[gates]]` entries, each a pattern whose matches weaken a gate when
 removed, added or lowered. Two additions to the plan: a test renamed in
-place (one removed, one added, in the same block of changed lines) is
-listed as renamed, not red, where the rule allows it; and a watched file
+place (removed and added in the same block of changed lines, paired in
+order) is listed as renamed, not red, where the rule allows it; and a watched file
 whose diff GitHub doesn't give is flagged G7, amber, as not read.
 Calibrated on tiny-test-harness #1 to #39: G2 in #12, G4 in #17, #18,
 #20 and #22, G6 in #33 (the trigger `pull_request_target` removed), and
-#13's renamed test listed as renamed. Until decision D's acknowledgement
+#13's renamed test listed as renamed. The pairing was first one to one;
+lean-c-iot-client's 0.4.0 renamed two `RUN_TEST` lines in one block and
+added a third, and showed two tests removed, so it pairs in order now.
+Until decision D's acknowledgement
 is built (15.4), a G flag needs the explanation, as the other flags do.
 
 ### 15.2 The contract delta

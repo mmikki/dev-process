@@ -339,6 +339,26 @@ class GateLog(unittest.TestCase):
         self.assertEqual([(i["name"], i["detail"]) for i in r["gate_log"]["renamed"]], [("test_new", "was `test_old`")])
         self.assertIn("Renamed (1)", pack.render(r))
 
+    def test_several_renamed_in_one_block_pair_in_order_and_the_rest_count(self):
+        patch = (
+            "@@ -5,4 +5,5 @@\n"
+            "-def test_a():\n-def test_b():\n"
+            "+def test_a2():\n+def test_b2():\n+def test_c():\n"
+            " pass"
+        )
+        r = gated(patched("tests/test_a.py", patch))
+        self.assertEqual([(i["name"], i["detail"]) for i in r["gate_log"]["renamed"]], [
+            ("test_a2", "was `test_a`"),
+            ("test_b2", "was `test_b`"),
+        ])
+        self.assertEqual(weaker(r), [])
+        self.assertEqual(stronger(r), [("G1", "test_c")])
+
+    def test_a_name_on_both_sides_of_a_block_only_moved(self):
+        patch = "@@ -5,2 +5,2 @@\n-def test_a():\n-def test_b():\n+def test_b():\n+def test_a():"
+        r = gated(patched("tests/test_a.py", patch))
+        self.assertEqual(weaker(r) + stronger(r) + r["gate_log"]["renamed"], [])
+
     def test_a_rename_needs_the_same_block_of_changes(self):
         patch = "@@ -5,3 +5,3 @@\n-def test_old():\n     pass\n+def test_new():"
         r = gated(patched("tests/test_a.py", patch))

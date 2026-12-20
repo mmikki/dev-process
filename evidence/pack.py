@@ -162,8 +162,8 @@ class Gate:
     or when their number goes down (lowered: groups name and number).
     With words, the pattern's first group is split into words, each a
     match: a step taken out of a list is one removed. With renames, a
-    match removed and another added in the same block of changed lines,
-    one each, is a rename, not a removal: a test whose name changed."""
+    match removed and another added in the same block of changed lines is
+    a rename, not a removal, paired in order: tests whose names changed."""
 
     def __init__(self, data):
         self.id = data["id"]
@@ -244,13 +244,20 @@ def gate_log(files, gates):
                     if value is not None:
                         numbers[sign].setdefault(name, value)
             for block in blocks.values():
-                pair = gate.renames and len(block["-"]) == len(block["+"]) == 1
-                if pair and block["-"][0][0] != block["+"][0][0]:
-                    (before, _), (after, at) = block["-"][0], block["+"][0]
-                    renamed.append({"id": gate.id, "name": after, "where": at, "detail": f"was `{before}`"})
-                    continue
-                for sign in "-+":
-                    for name, at in block[sign]:
+                gone, came = block["-"], block["+"]
+                if gate.renames:
+                    # In one block of changed lines, the names removed and
+                    # added pair up in order: a list of tests renamed. A
+                    # name on both sides only moved.
+                    both = {n for n, _ in gone} & {n for n, _ in came}
+                    gone = [g for g in gone if g[0] not in both]
+                    came = [c for c in came if c[0] not in both]
+                    pairs = min(len(gone), len(came))
+                    for (before, _), (after, at) in zip(gone[:pairs], came[:pairs], strict=True):
+                        renamed.append({"id": gate.id, "name": after, "where": at, "detail": f"was `{before}`"})
+                    gone, came = gone[pairs:], came[pairs:]
+                for sign, entries in (("-", gone), ("+", came)):
+                    for name, at in entries:
                         seen[sign][name] += 1
                         where.setdefault((sign, name), at)
 
