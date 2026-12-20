@@ -823,3 +823,139 @@ Section 14.5 is met but for one part: a missing `Intent:`, a failed
 check and an unexplained flag turning `evidence` red were shown by the
 unit tests and the calibration, not yet by a live pull request; the
 first that has one will show it.
+
+## 15. Phase 3: the gate log and the contract delta
+
+The plan of rollout phase 3 (section 11), for the owner's approval. It
+adds two lights to the card that phase 2 left grey: **gates**, from
+section 6.4's gate log (principle 6: a weakened gate is always red),
+and **contract**, from section 6.2's contract delta. It brings
+lean-c-iot-client under the pack. Boundaries and security stay grey
+until phase 4.
+
+### 15.1 The gate log
+
+Computed from the change's diff and, where a line can't tell, from the
+file before and after, read through the API as phase 2 reads
+everything. Each flag is red; each names the file and the line.
+
+| ID | When | tiny-test-harness | lean-c-iot-client |
+|---|---|---|---|
+| G1 | A test removed | a `def test_…` gone, a test file deleted | a `RUN_TEST(…)` or `void test_…` gone; a system test as tiny-test-harness |
+| G2 | A test skipped, or marked to fail | `pytest.mark.skip`, `skipif`, `xfail`, `pytest.skip(` added | `TEST_IGNORE`, and pytest's as tiny-test-harness |
+| G3 | A coverage floor lowered | `TARGET` or an `EXCEPTIONS` floor in `scripts/check_coverage.py` | a figure in `scripts/coverage_floors.txt` |
+| G4 | A suppression added | `noqa`, `type: ignore`, `pragma: no cover`, a ruff ignore or a mypy setting relaxed in `pyproject.toml` | `cppcheck-suppress`, `NOLINT`, a `.clang-tidy` check disabled |
+| G5 | A warning or sanitizer flag removed | — | `-Werror`, `-Wall`, `-Wextra`, `-fsanitize=…` gone from `CMakeLists.txt` or `CMakePresets.json` |
+| G6 | A check removed | a step gone from `scripts/check.sh`, a job gone from a workflow, a required check gone from `.github/settings-expected.json` | the same |
+
+The patterns are the adapter's, in `.github/evidence.toml`, beside the
+areas: what each project calls a test, a floor or a suppression. A
+pattern that a change touches is itself a process change (P1).
+
+A gate made stronger (a floor raised, a test added) is listed under the
+light, in green, with no flag: the owner sees the gates move both ways.
+
+### 15.2 The contract delta
+
+The public API as each project's maintaining.md defines it, extracted
+from the files before and after the change, and compared. Each item:
+added, changed or removed, and whether it breaks a user.
+
+**tiny-test-harness** (its maintaining.md, section 1), with Python's
+own `ast` module, which reads the source as text and runs none of it:
+
+- the names in `__all__`, and for each public class and function its
+  signature: parameters, their kinds and defaults; a parameter removed
+  or made required breaks, one added with a default doesn't;
+- `SCHEMA_VERSION` of the journal, and the record types the code emits;
+- the plugin's options (`parser.addoption`) and the command line's
+  arguments (`add_argument`).
+
+**lean-c-iot-client** (its maintaining.md, section 1):
+
+- `include/iotc/`: the declarations of functions, types, struct fields
+  and enums, and the macros, read by a small parser of declarations,
+  not a compiler; a change it can't read is flagged as such, not passed;
+- `iotc_config.h`'s settings and their defaults;
+- the schemas in `api/schemas/` and the AsyncAPI documents: properties,
+  `required`, enums and types, compared as JSON;
+- the log events of `docs/log-events.md`.
+
+**The flags:**
+
+| ID | Light | When |
+|---|---|---|
+| C1 | amber | The public API changed without breaking: something added |
+| C2 | red | A breaking change, listed under "Breaking" in the CHANGELOG's Unreleased section |
+| C3 | red | A breaking change with no "Breaking" entry; `evidence` fails whatever the explanation says (section 6.2) |
+| C4 | amber | A public file changed in a way the extractor can't read |
+
+### 15.3 lean-c-iot-client under the pack
+
+Its adapter (`.github/evidence.toml`): the areas of section 6.1 (the
+core, each module, each PAL, TLS and identity, the reference app, the
+firmware, the tests by kind, the documents, the contract, the scripts,
+the pins and patches), their markers, and what CI can't test (real
+boards, AWS IoT Core, a real TPM). Calibrated on its last pull requests
+before it lands, as tiny-test-harness's was. `evidence` becomes
+required after three passing packs, as in phase 2.
+
+### 15.4 Acknowledging red items (decision D)
+
+Decision D: for the process tier, the approval names the red items it
+accepts. The owner writes them in the review's comment, on the phone:
+`ack G1, C2`. A workflow on `pull_request_review`, through the same
+trigger as phase 2, computes the pack again; for a process-tier change
+with red flags, `evidence` stays red until the latest approval of the
+head commit names each of them. GitHub merges only once `evidence` is
+green, so an approval that doesn't name them doesn't merge. Other
+tiers' red flags need the explanation, as now.
+
+### 15.5 Testing it
+
+1. **Unit tests in dev-process,** on made-up diffs and files: each G
+   and C flag, a gate made stronger, an extractor that can't read a
+   change, the acknowledgement named and not.
+2. **Calibration:** tiny-test-harness #20 to #38, and lean-c-iot-client
+   #1 to #5, computed locally. Known cases: tiny-test-harness #35 adds
+   `Mosquitto.reload` (C1); #20, `TpmToken` (C1).
+3. **A change made on purpose,** on a branch never merged: a skipped
+   test, a lowered floor and a removed check, to see G2, G3 and G6
+   red, and the acknowledgement work, on the phone.
+
+### 15.6 Done when
+
+- Both projects' packs show the gates and contract lights, from main's
+  scripts.
+- The deliberate change in 15.5 shows its red flags, and a process-tier
+  one merges only after an approval that names them.
+- `evidence` is required in lean-c-iot-client, and its watcher's file
+  says so.
+
+### 15.7 Questions for the owner
+
+- **H. The acknowledgement's form:** `ack G1, C2` in the review
+  comment, as above, or a checkbox list the pack writes into its own
+  comment, ticked by the owner. **Recommended:** the review comment: it
+  is part of the approval, bound to the commit, and a checkbox in the
+  pack's comment could be ticked by anyone who can edit it, the agent
+  included.
+- **I. The extractors:** written here, with the standard library (`ast`
+  for Python, a small parser for C declarations), or established tools
+  (griffe for Python, clang for C), installed in the evidence job.
+  **Recommended:** written here: nothing to install into a job whose
+  token can write, nothing that reads the pull request's code but our
+  own; clang's accuracy can come later if the small parser misses too
+  much (C4 says so when it does).
+- **J. lean-c-iot-client now or later:** in this phase, as above, or
+  after the gate log and contract settle on tiny-test-harness.
+  **Recommended:** in this phase, but after tiny-test-harness's part
+  works, so each step is tried on one project first.
+
+### 15.8 Not in phase 3
+
+The boundary and security deltas and the diagram (phase 4), the trends
+and release automation (phase 5), the weekly digest, the second
+opinion, and changed lines no test runs (deferred from phase 2: it needs
+CI's coverage data as an artifact from the pull request's own run,
+which is untrusted data; worth its own plan in phase 4).
