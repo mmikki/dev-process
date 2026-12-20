@@ -956,6 +956,34 @@ dismissed), and the evidence workflow accepts runs from that event.
    test, a lowered floor and a removed check, to see G2, G3 and G6
    red, and the acknowledgement work, on the phone.
 
+**The record, for tiny-test-harness** (2026-12-20):
+
+- **Unit tests:** 130 in dev-process, after #11 (gate log), #12
+  (contract delta) and #13 (acknowledgement).
+- **Calibration:** on tiny-test-harness #1 to #40, recorded in 15.1 and
+  15.2, "As built". lean-c-iot-client's comes with 15.3.
+- **Live:** the gate log and the contract delta in tiny-test-harness
+  from #40 and #41; the acknowledgement from #42. #42 was the first pack
+  to show both lights: "0 weaker, 1 stronger", "contract unchanged".
+- **The deliberate change,** tiny-test-harness #44, closed unmerged with
+  its branch deleted, auto-merge off:
+  1. Opened: G2 (`pytest.mark.skip`, tests/test_checks.py:49), G3
+     (`TARGET` 90 → 85) and G6 (`package` out of `check.sh`'s `ci`
+     group) red, each with its file and line; D1 asked for
+     `ack G2, G3, G6`; `evidence` failed, "awaits the approval with
+     `ack G2, G3, G6`".
+  2. The owner approved on the phone without a comment: the review ran
+     the trigger, the pack followed within seconds, and D1 stayed red,
+     "The approval by mmikki doesn't name: G2, G3, G6".
+  3. The owner approved with `ack G2, G3, G6`: D1 went, `evidence`
+     passed, "Acknowledged by mmikki: G2, G3, G6", and the gates light
+     stayed 🔴 "3 weaker", so the weakening stays in view.
+- **Seen on the way:** once acknowledged, the pull request was
+  mergeable; with auto-merge on, as usual, the approval with `ack`
+  merges it, which is the design: the acknowledgement is the approval.
+  And a CI flake on #42, a timing bound in the sample suite that counts
+  key generation in the token, found through V1: tiny-test-harness #43.
+
 ### 15.6 Done when
 
 - Both projects' packs show the gates and contract lights, from main's
