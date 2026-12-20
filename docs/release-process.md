@@ -792,3 +792,34 @@ deltas and the diagram (phase 4), the trends and the release automation
 and process tiers (section 7), changed lines no test runs (section 6.5;
 it needs CI's coverage data as an artifact, which phase 3 brings for the
 gate log), lean-c-iot-client (once the pack works on tiny-test-harness).
+
+### 14.8 The trial, on 2026-12-20
+
+- **The calibration** on tiny-test-harness #20 to #30, run locally with
+  the area map: every changed path in an area; release pull requests
+  normal, the proxy and MQTT changes high, the workflow changes process.
+  All would have failed, on I1 or E1, as none had an explanation.
+- **`pull_request_target` was blocked** on the first live run (#32,
+  `startup_failure`): GitHub blocks it on public repositories by
+  default. Decision E changed to `workflow_run` after a trigger without
+  permissions (dev-process #6).
+- **A server error lost a pack:** #33's run got a 503 from the API and
+  posted nothing, as it should when it can't compute. Reads are now
+  tried again (dev-process #7).
+- **Three packs ran, and passed, each as expected:** #32, documents
+  only, low, no flags; #34, the workflows' pins, process, P1 explained,
+  computed with main's version of the workflow it changed; #35, the
+  Mosquitto reload, high, S1 explained. Each appeared within a minute
+  from the trigger, with V2 while CI ran, and was edited in place to
+  green when CI completed.
+- **On the phone:** the owner read #32's pack in GitHub's Android app;
+  the emoji, the folded sections and the tables read well.
+- **Required:** `evidence` joined tiny-test-harness's ruleset through
+  `gh-owner`, after the owner's confirmation, tied to GitHub Actions'
+  app, so a status the agent posted with its own token wouldn't count;
+  the watcher's file followed in #36.
+
+Section 14.5 is met but for one part: a missing `Intent:`, a failed
+check and an unexplained flag turning `evidence` red were shown by the
+unit tests and the calibration, not yet by a live pull request; the
+first that has one will show it.
