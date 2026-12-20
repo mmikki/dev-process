@@ -604,8 +604,8 @@ tiny-test-harness #30), each approved on the phone and merged by itself:
 - **Run again, unchanged,** it added no comment.
 - **Put back,** through `gh-owner`, the ruleset matched again; the
   watcher passed and closed the issue, "They match again".
-- **Not shown by the test:** that the issue's notification reached the
-  owner's phone; GitHub sent it, and the owner checks the app.
+- **It reached the owner's phone,** as a GitHub notification; the owner
+  confirmed it.
 
 What it changed:
 
