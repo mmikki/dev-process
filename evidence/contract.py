@@ -39,6 +39,13 @@ class PythonContract:
     def watches(self, path):
         return any(p.match(path) for p in self.paths) or path == self.exports
 
+    def extra_paths(self):
+        """Read whenever the part is: the exports file."""
+        return [self.exports] if self.exports else []
+
+    def delta(self, sources, heads=None):
+        return delta(sources, self, heads)
+
     def module_of(self, path):
         """The dotted module of a path under the package's directory."""
         rel = path[len(self.root) + 1 :] if self.root and path.startswith(self.root + "/") else path

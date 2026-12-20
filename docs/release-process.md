@@ -916,6 +916,31 @@ breaks, so it would have needed a Breaking entry. #17 moved
 `DutProcess`'s log methods to a base class and `LogEvent` to another
 module, and shows neither as removed.
 
+**As built for C** (evidence/README.md, "For a C project"):
+`evidence/contract_c.py`, with the adapter's `[contract.c]`. The YAML is
+read by a reader of the subset interface documents use, as the standard
+library has none; on lean-c-iot-client's three AsyncAPI documents it
+gives the same contract paths as PyYAML. Calibrated on
+lean-c-iot-client's releases, each against its CHANGELOG's Breaking
+section:
+
+- 0.1.0 → 0.2.0: the configuration domains taken out of the
+  registration: the channels, messages and fields removed.
+- 0.2.0 → 0.2.1: `recon_head_t`'s fields moved: record format 2.
+- 0.2.1 → 0.3.0: with `abi`, exactly the two entries:
+  `iotc_fwd_stats_t`'s arrays sized by `IOTC_FWD_STALLS` 4 → 5, and
+  `iotc_conn_info_t`'s three new fields. Without `abi`, neither: the
+  project counts the layout, hence the setting.
+- 0.3.0 → 0.4.0: the fields its entry names (`iotc_sub_t`'s
+  `while_held`, `iotc_stats_t`'s `gated`, `iotc_module_t`'s private
+  field, the record format), and others in the modules' storage types
+  (`iotc_recon_t`, `iotc_cfg_simple_t`): whether those are the API is
+  the adapter's `opaque`, decided with it (15.3).
+
+Two defects found on the way and fixed: a struct field inserted made
+every later field an item, now one for the type; and a list whose
+symbol repeats, the log's vocabularies, lost all but its last item.
+
 ### 15.3 lean-c-iot-client under the pack
 
 Its adapter (`.github/evidence.toml`): the areas of section 6.1 (the

@@ -170,6 +170,44 @@ name re-exported from another module is compared where it is now; a
 record type, fixture or option gone from one file is looked for in the
 others.
 
+### For a C project
+
+`evidence/contract_c.py` reads the public headers with a small parser of
+declarations, not a compiler, and the interface documents as data:
+
+```toml
+[contract.c]
+headers = ["include/pkg/*.h", "include/pkg/sub/*.h"]
+exclude = ["include/pkg/private.h"]   # matched above, but not the API
+opaque = ["pkg_state_t"]              # types whose fields aren't the API
+documents = ["api/*.yaml", "api/schemas/**.json"]
+abi = true                            # the layout counts, as below
+```
+
+**From the headers:** functions and their parameters' types (names don't
+count; `const` added or removed is a change, not a break), types, struct
+and union fields, enum values, function pointer types, `extern`
+variables, macros, settings (a macro inside `#ifndef` of its own name:
+a default changed is a change, not a break), and X-macro lists,
+`X(SYMBOL, number, "name")`, each item by its symbol, or by its symbol
+and name where a symbol repeats. A declaration that moved to a header
+the change didn't touch is found there at the head.
+
+**What breaks:** a name removed; a parameter's type, an enum value or a
+list item's number or name changed; a field's type changed, or fields
+moved by one inserted or removed before them. **With `abi`,** also a
+field added anywhere and an array sized by a macro whose value changed,
+as code built against the old headers then has the wrong layout.
+
+**From the documents,** JSON schemas and YAML (AsyncAPI) read alike,
+prose (`description`, `examples` and the like) ignored: a path removed
+breaks, and so does a property made required, a type, `$ref`, `const`,
+pattern or address changed, or a limit narrowed; a path added, or a
+limit widened, doesn't. A schema added or removed is one item. The YAML
+reader takes the subset such documents use (mappings, sequences,
+scalars, block scalars, flow collections); anchors, aliases, tags and
+several documents in one file are flagged as not read.
+
 **Dependabot's pull requests** have the intent "a dependency update",
 and need neither areas nor an explanation.
 
@@ -218,6 +256,7 @@ and need neither areas nor an explanation.
 | Part | What |
 |---|---|
 | [contract.py](contract.py) | Reads a Python project's public API with `ast`, and compares it before and after |
+| [contract_c.py](contract_c.py) | The same for a C project: its headers, and its JSON and YAML interface documents |
 | [pack.py](pack.py) | Computes the pack through the API, writes it as Markdown and JSON, and keeps the comment and the status. 0 passes, 1 fails, 2 couldn't compute. Only Python's standard library. |
 | [compute/action.yml](compute/action.yml) | The action that runs it; finds the pull request on `workflow_run`; keeps the JSON as an artifact |
 | [trigger.yml](trigger.yml) | The workflow without permissions that runs on each push and edit, so that the evidence workflow follows |

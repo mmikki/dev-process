@@ -31,6 +31,7 @@ import urllib.request
 # contract.py, beside this file: -I leaves this directory off the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract as contract_delta  # noqa: E402
+import contract_c  # noqa: E402
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 CONFIG = ".github/evidence.toml"
@@ -297,6 +298,8 @@ class Config:
         contract = data.get("contract", {})
         self.changelog = contract.get("changelog", "CHANGELOG.md")
         self.python = contract_delta.PythonContract(contract["python"], glob_regex) if "python" in contract else None
+        self.c = contract_c.CContract(contract["c"], glob_regex) if "c" in contract else None
+        self.contract_parts = [p for p in (self.python, self.c) if p is not None]
 
     def area_of(self, path):
         for name, patterns, _ in self.areas:
@@ -479,7 +482,7 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False, con
     else:
         gates = "green"
 
-    if not config.python:
+    if not config.contract_parts:
         contract_light = "none"
     elif breaking:
         contract_light = RED
@@ -770,42 +773,47 @@ def read_text(repo, path, ref, token):
 
 
 def read_contract(repo, info, files, config, token):
-    """The contract delta's input, read at the merge base and the head:
-    None when no file the contract watches changed."""
-    python = config.python
-    if python is None or not any(python.watches(f["filename"]) for f in files):
+    """The contract delta's input, read at the merge base and the head,
+    for each part (Python, C) whose files changed: None when none did."""
+    changed = [p for p in config.contract_parts if any(p.watches(f["filename"]) for f in files)]
+    if not changed:
         return None
     base = get(f"/repos/{repo}/compare/{info['base_sha']}...{info['head_sha']}", token)["merge_base_commit"]["sha"]
     head = info["head_sha"]
-    sources, unread = {}, []
-    wanted = [f for f in files if python.watches(f["filename"]) and f["filename"].endswith(".py")]
-    if python.exports and python.exports not in {f["filename"] for f in wanted}:
-        wanted.append({"filename": python.exports, "status": "unchanged"})
-    for f in wanted:
-        path = f["filename"]
-        old_path = f.get("previous_filename", path)
-        try:
-            before = None if f.get("status") == "added" else read_text(repo, old_path, base, token)
-            after = None if f.get("status") == "removed" else read_text(repo, path, head, token)
-        except ApiError as e:
-            if "too large" not in str(e):
-                raise
-            unread.append(path)
-            continue
-        sources[path] = (before, after)
+    tree = []
+    items, unread = [], []
+    for part in changed:
+        wanted = [f for f in files if part.watches(f["filename"])]
+        for extra in part.extra_paths():
+            if extra not in {f["filename"] for f in wanted}:
+                wanted.append({"filename": extra, "status": "unchanged"})
+        sources = {}
+        for f in wanted:
+            path = f["filename"]
+            old_path = f.get("previous_filename", path)
+            try:
+                before = None if f.get("status") == "added" else read_text(repo, old_path, base, token)
+                after = None if f.get("status") == "removed" else read_text(repo, path, head, token)
+            except ApiError as e:
+                if "too large" not in str(e):
+                    raise
+                unread.append(path)
+                continue
+            sources[path] = (before, after)
 
-    def heads():
-        tree = get(f"/repos/{repo}/git/trees/{head}?recursive=1", token)["tree"]
-        paths = [
-            t["path"] for t in tree if t["type"] == "blob" and t["path"].endswith(".py") and python.watches(t["path"])
-        ]
-        return {p: read_text(repo, p, head, token) or "" for p in paths}
+        def heads(part=part):
+            if not tree:
+                tree.extend(get(f"/repos/{repo}/git/trees/{head}?recursive=1", token)["tree"])
+            paths = [t["path"] for t in tree if t["type"] == "blob" and part.watches(t["path"])]
+            return {p: read_text(repo, p, head, token) or "" for p in paths}
 
-    items, not_parsed = contract_delta.delta(sources, python, heads)
+        found, not_parsed = part.delta(sources, heads)
+        items += found
+        unread += not_parsed
     changelog = read_text(repo, config.changelog, head, token)
     return {
         "items": items,
-        "unread": unread + not_parsed,
+        "unread": unread,
         "breaking_entry": contract_delta.breaking_entry(changelog),
     }
 
