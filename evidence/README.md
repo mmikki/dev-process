@@ -3,9 +3,9 @@
 What a pull request changes, computed by a script before anyone explains
 it, and kept as one comment on the pull request, so that the owner can
 approve on the phone from evidence ([release-process.md](../docs/release-process.md),
-sections 6 and 14). Phase 2 computes the card, the change map, the
-intent, the verification and the flags; the contract, boundaries and
-security come in later phases, and show as ⚪ until then.
+sections 6, 14 and 15). It computes the card, the change map, the
+intent, the verification, the gate log and the flags; the contract,
+boundaries and security come in later phases, and show as ⚪ until then.
 
 ## What the pull request's description holds
 
@@ -43,12 +43,61 @@ Blind spots: <what couldn't be checked, or "none">
 | V1 | red | A required check failed |
 | V2 | amber | A required check hasn't finished; computed again when CI does |
 | V3 | amber | The change touches what CI can't test |
+| G1 | red | A test removed |
+| G2 | red | A test skipped, or marked to fail |
+| G3 | red | A coverage floor lowered |
+| G4 | red | A suppression added, or a lint or type rule relaxed |
+| G5 | red | A warning or sanitizer flag removed |
+| G6 | red | A check removed: a step, a job, a required check |
+| G7 | amber | A file the gate log watches, whose diff GitHub doesn't give |
 | E1 | red | The explanation doesn't name a flag |
 
 **The status `evidence`** fails on I1 and on E1, and passes otherwise:
 the flags explained are the owner's to read. **The risk tier:** process
 when a process area is touched (or for Dependabot), high when a
 sensitive one is, low when only areas marked docs are, normal otherwise.
+
+## The gate log
+
+The G flags come from the adapter's `[[gates]]` rules, read against the
+change's diff (release-process.md, section 15.1). Each rule names a
+gate, the files it watches, and a pattern; its matches make the gate
+weaker when they are:
+
+- **`removed`:** a test, a step, a job, a flag;
+- **`added`:** a skip, a suppression;
+- **`lowered`:** a number, with the pattern's groups the name and the
+  number, as a coverage floor.
+
+Read the other way, a match makes the gate stronger: a test added, a
+floor raised. Those are listed in green, with no flag, so the owner
+sees the gates move both ways. Matches are counted across the whole
+change, so a test moved from one file to another is neither.
+
+```toml
+[[gates]]
+id = "G1"
+paths = ["tests/**.py"]
+removed = '^\s*(?:async\s+)?def\s+(test_\w+)'
+renames = true     # one removed and one added in the same block: renamed
+
+[[gates]]
+id = "G3"
+paths = ["scripts/check_coverage.py"]
+lowered = '^(TARGET)\s*=\s*([\d.]+)'
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = 'steps="\$steps ([\w ]+)"'
+words = true       # each word of the group is a match: a step out of a list
+```
+
+The name shown is the pattern's first group, or the whole match when it
+has none. `renames` is for names, as tests', that may change in place;
+not for triggers or steps, where one swapped for another can be a
+gate removed. The rules are in `.github/`, so a change to them is a
+process change (P1).
 
 **Dependabot's pull requests** have the intent "a dependency update",
 and need neither areas nor an explanation.
