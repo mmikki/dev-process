@@ -55,9 +55,10 @@ Blind spots: <what couldn't be checked, or "none">
 | C2 | red | A breaking change, with a Breaking entry in the CHANGELOG's Unreleased section |
 | C3 | red | A breaking change with no Breaking entry: `evidence` fails, whatever the explanation says |
 | C4 | amber | A contract file that couldn't be read |
+| D1 | red | A process-tier change with red G or C2 flags that the approval doesn't acknowledge |
 | E1 | red | The explanation doesn't name a flag |
 
-**The status `evidence`** fails on I1, C3 and E1, and passes otherwise:
+**The status `evidence`** fails on I1, C3, D1 and E1, and passes otherwise:
 the flags explained are the owner's to read. **The risk tier:** process
 when a process area is touched (or for Dependabot), high when a
 sensitive one is, low when only areas marked docs are, normal otherwise.
@@ -103,6 +104,33 @@ has none. `renames` is for names, as tests', that may change in place;
 not for triggers or steps, where one swapped for another can be a
 gate removed. The rules are in `.github/`, so a change to them is a
 process change (P1).
+
+## The acknowledgement
+
+Decision D (release-process.md, section 15.4): in the process tier, a
+weakened gate (G1 to G6) or a breaking change with its entry (C2) needs
+more than the explanation. The approval of the head commit names each,
+in its comment:
+
+```
+ack G3, C2
+```
+
+Until the latest approval of the head commit names them all, D1 is red
+and `evidence` fails, so GitHub doesn't merge. A review runs the trigger,
+so the pack is computed again when the owner approves; an approval
+without the line leaves D1 red, saying what it lacks, and a second
+approval with it turns it green. Only a review whose
+`author_association` the adapter lists can acknowledge; the default is
+the repository's owner:
+
+```toml
+[ack]
+by = ["OWNER"]   # an organization's repository: ["MEMBER"], say
+```
+
+The agent's own review couldn't count, and the agent never writes the
+line. In other tiers, the red G and C2 flags need the explanation only.
 
 ## The contract delta
 

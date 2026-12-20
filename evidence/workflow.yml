@@ -1,8 +1,8 @@
 # The evidence pack (mmikki/dev-process, evidence/README.md; each project
 # copies it from there as .github/workflows/evidence.yml): computed for
 # each pull request when its evidence-trigger workflow completes, at each
-# push and edit of its description, and again when CI completes; kept as
-# one comment and the commit status `evidence`.
+# push, edit of its description and review, and again when CI completes;
+# kept as one comment and the commit status `evidence`.
 #
 # It runs on workflow_run, so the workflow, the pinned action and the
 # adapter are main's, never the pull request's (docs/release-process.md,
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   pack:
-    if: github.event.workflow_run.event == 'pull_request'
+    if: contains(fromJSON('["pull_request", "pull_request_review"]'), github.event.workflow_run.event)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

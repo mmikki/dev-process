@@ -937,6 +937,13 @@ head commit names each of them. GitHub merges only once `evidence` is
 green, so an approval that doesn't name them doesn't merge. Other
 tiers' red flags need the explanation, as now.
 
+**As built** (evidence/README.md, "The acknowledgement"): flag D1. The
+flags needing it are G1 to G6 and C2; C3 fails anyway. Who can
+acknowledge is the review's `author_association`, from the adapter,
+the repository's owner by default, so it needs no extra permission or
+API call. The trigger runs on `pull_request_review` (submitted, edited,
+dismissed), and the evidence workflow accepts runs from that event.
+
 ### 15.5 Testing it
 
 1. **Unit tests in dev-process,** on made-up diffs and files: each G
