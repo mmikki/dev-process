@@ -233,6 +233,195 @@ class Rendering(unittest.TestCase):
         self.assertIn("normal risk", pack.status_description(compute()))
 
 
+# The gate log (section 15.1)
+
+GATES = pack.Config(
+    tomllib.loads(
+        r"""
+[areas.tests]
+paths = ["tests/**"]
+
+[areas.scripts]
+paths = ["scripts/**"]
+markers = ["process"]
+
+[[gates]]
+id = "G1"
+paths = ["tests/**.py"]
+removed = '^\s*def\s+(test_\w+)'
+renames = true
+
+[[gates]]
+id = "G2"
+paths = ["tests/**.py"]
+added = 'pytest\.mark\.(?:skip|xfail)\b'
+
+[[gates]]
+id = "G3"
+paths = ["scripts/check_coverage.py"]
+lowered = '^(TARGET)\s*=\s*([\d.]+)'
+
+[[gates]]
+id = "G4"
+paths = ["tests/**.py"]
+added = '#\s*noqa\b[:\w, ]*'
+
+[[gates]]
+id = "G6"
+paths = ["scripts/check.sh"]
+removed = 'steps="\$steps ([\w ]+)"'
+words = true
+
+[[gates]]
+id = "G6"
+paths = [".github/workflows/*.yml"]
+removed = '^  ([a-z][\w-]*):\s*$'
+"""
+    )
+)
+
+
+def patched(path, patch):
+    added = sum(line.startswith("+") for line in patch.split("\n"))
+    removed = sum(line.startswith("-") for line in patch.split("\n"))
+    return {"filename": path, "additions": added, "deletions": removed, "patch": patch}
+
+
+def gated(*changed, body=None):
+    explain = body or "Intent: a plan\nAreas: tests, scripts\n"
+    return pack.compute(pr(explain), list(changed), COMMITS, GREEN, GATES)
+
+
+def weaker(r):
+    return [(i["id"], i["name"], i["where"]) for i in r["gate_log"]["weaker"]]
+
+
+def stronger(r):
+    return [(i["id"], i["name"]) for i in r["gate_log"]["stronger"]]
+
+
+class GateLog(unittest.TestCase):
+    def test_lines_are_numbered_in_the_old_and_the_new_file(self):
+        patch = "@@ -10,3 +20,3 @@ def f():\n a\n-b\n+c\n d"
+        self.assertEqual(
+            [(s, n, t) for s, n, t, _ in pack.diff_lines(patch)],
+            [("-", 11, "b"), ("+", 21, "c")],
+        )
+
+    def test_a_test_removed_is_red_with_its_file_and_line(self):
+        r = gated(patched("tests/test_a.py", "@@ -5,4 +5,0 @@\n-def test_one():\n-    assert f()\n-\n-"))
+        self.assertEqual(weaker(r), [("G1", "test_one", "tests/test_a.py:5")])
+        g1 = next(f for f in r["flags"] if f["id"] == "G1")
+        self.assertEqual(g1["light"], pack.RED)
+        self.assertIn("`test_one` at tests/test_a.py:5", g1["text"])
+        self.assertEqual(r["gates"], pack.RED)
+
+    def test_a_red_gate_flag_needs_the_explanation(self):
+        change = patched("tests/test_a.py", "@@ -5,1 +5,0 @@\n-def test_one():")
+        self.assertIn("E1", ids(gated(change)))
+        r = gated(change, body="Intent: a plan\nAreas: tests\n\n## Explanation\n\n- G1: it moved to b.\n")
+        self.assertNotIn("E1", ids(r))
+        self.assertTrue(r["passes"])
+
+    def test_a_test_added_is_stronger_and_raises_no_flag(self):
+        r = gated(patched("tests/test_a.py", "@@ -5,0 +5,2 @@\n+def test_two():\n+    assert g()"))
+        self.assertEqual(stronger(r), [("G1", "test_two")])
+        self.assertEqual(ids(r), [])
+        self.assertEqual(r["gates"], "green")
+
+    def test_a_test_moved_between_files_is_neither(self):
+        r = gated(
+            patched("tests/test_a.py", "@@ -5,1 +5,0 @@\n-def test_one():"),
+            patched("tests/test_b.py", "@@ -1,0 +1,1 @@\n+def test_one():"),
+        )
+        self.assertEqual(weaker(r) + stronger(r), [])
+
+    def test_a_test_renamed_in_place_is_a_rename(self):
+        r = gated(patched("tests/test_a.py", "@@ -5,2 +5,2 @@\n-def test_old():\n+def test_new():\n     pass"))
+        self.assertEqual(weaker(r) + stronger(r), [])
+        self.assertEqual([(i["name"], i["detail"]) for i in r["gate_log"]["renamed"]], [("test_new", "was `test_old`")])
+        self.assertIn("Renamed (1)", pack.render(r))
+
+    def test_a_rename_needs_the_same_block_of_changes(self):
+        patch = "@@ -5,3 +5,3 @@\n-def test_old():\n     pass\n+def test_new():"
+        r = gated(patched("tests/test_a.py", patch))
+        self.assertEqual(weaker(r), [("G1", "test_old", "tests/test_a.py:5")])
+
+    def test_a_skip_added_is_red_and_removed_is_stronger(self):
+        r = gated(patched("tests/test_a.py", "@@ -1,0 +1,1 @@\n+@pytest.mark.skip(reason='flaky')"))
+        self.assertEqual(weaker(r), [("G2", "pytest.mark.skip", "tests/test_a.py:1")])
+        r = gated(patched("tests/test_a.py", "@@ -1,1 +1,0 @@\n-@pytest.mark.xfail"))
+        self.assertEqual(stronger(r), [("G2", "pytest.mark.xfail")])
+
+    def test_a_floor_lowered_is_red_and_raised_is_stronger(self):
+        r = gated(patched("scripts/check_coverage.py", "@@ -1,1 +1,1 @@\n-TARGET = 90.0\n+TARGET = 85"))
+        self.assertEqual(weaker(r), [("G3", "TARGET", "scripts/check_coverage.py:1")])
+        self.assertIn("`TARGET` 90 → 85", next(f["text"] for f in r["flags"] if f["id"] == "G3"))
+        r = gated(patched("scripts/check_coverage.py", "@@ -1,1 +1,1 @@\n-TARGET = 90.0\n+TARGET = 92"))
+        self.assertEqual(stronger(r), [("G3", "TARGET")])
+
+    def test_a_suppression_moved_with_its_line_is_neither(self):
+        patch = "@@ -3,1 +3,1 @@\n-import x  # noqa: E402\n+import x as y  # noqa: E402"
+        r = gated(patched("tests/test_a.py", patch))
+        self.assertEqual(weaker(r) + stronger(r), [])
+
+    def test_a_suppression_added_is_red(self):
+        r = gated(patched("tests/test_a.py", "@@ -3,1 +3,1 @@\n-import x\n+import x  # noqa: F401"))
+        self.assertEqual(weaker(r), [("G4", "# noqa: F401", "tests/test_a.py:3")])
+
+    def test_a_step_taken_out_of_a_list_is_a_check_removed(self):
+        patch = '@@ -9,1 +9,1 @@\n-        ci) steps="$steps lint types unit"\n+        ci) steps="$steps lint unit"'
+        r = gated(patched("scripts/check.sh", patch))
+        self.assertEqual(weaker(r), [("G6", "types", "scripts/check.sh:9")])
+
+    def test_a_trigger_swapped_for_another_is_not_a_rename(self):
+        patch = "@@ -3,2 +3,2 @@\n-  pull_request:\n+  workflow_dispatch:\n     branches: [main]"
+        r = gated(patched(".github/workflows/ci.yml", patch))
+        self.assertEqual(weaker(r), [("G6", "pull_request", ".github/workflows/ci.yml:3")])
+
+    def test_a_file_without_a_diff_is_amber_not_read(self):
+        r = gated({"filename": "tests/test_big.py", "additions": 9000, "deletions": 10})
+        self.assertEqual(r["gate_log"]["unread"], ["tests/test_big.py"])
+        self.assertIn("G7", ids(r))
+        self.assertEqual(r["gates"], pack.AMBER)
+
+    def test_an_unwatched_file_and_a_rename_without_changes_are_quiet(self):
+        r = gated(
+            {"filename": "tests/test_moved.py", "additions": 0, "deletions": 0},
+            patched("src/a.py", "@@ -1,1 +1,0 @@\n-def test_x():"),
+        )
+        self.assertEqual(r["gate_log"]["unread"], [])
+        self.assertEqual(weaker(r), [])
+
+    def test_the_card_and_the_section_show_both_ways(self):
+        r = gated(
+            patched("tests/test_a.py", "@@ -5,1 +5,0 @@\n-def test_one():"),
+            patched("tests/test_b.py", "@@ -1,0 +1,2 @@\n+def test_two():\n+def test_three():"),
+        )
+        text = pack.render(r)
+        self.assertIn("🔴 gates 1/1, 1 weaker, 2 stronger", text)
+        self.assertIn("<summary>Gate log</summary>", text)
+        self.assertIn("🔴 G1 A test removed (1): `test_one` (tests/test_a.py:5)", text)
+        self.assertIn("🟢 G1 A test added (2)", text)
+
+    def test_without_rules_there_is_no_gate_log(self):
+        text = pack.render(compute())
+        self.assertNotIn("Gate log", text)
+        self.assertIn("🟢 gates 1/1 ·", text)
+
+    def test_a_bad_rule_is_refused(self):
+        bad = [
+            {"id": "G9", "paths": ["x"], "added": "x"},
+            {"id": "G1", "paths": ["x"]},
+            {"id": "G1", "paths": ["x"], "added": "x", "removed": "y"},
+            {"id": "G3", "paths": ["x"], "lowered": "(x)"},
+            {"id": "G1", "paths": ["x"], "added": "x", "renames": True},
+        ]
+        for rule in bad:
+            with self.subTest(rule=rule), self.assertRaises(ValueError):
+                pack.Config({"gates": [rule]})
+
+
 # main() against a fake API
 
 REPO = "owner/project"

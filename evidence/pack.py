@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Compute the evidence pack of a pull request (docs/release-process.md,
-sections 6 and 14): the card, the change map, the intent, the
-verification and the flags, and whether the agent's explanation names
-every flag.
+sections 6, 14 and 15): the card, the change map, the intent, the
+verification, the gate log and the flags, and whether the agent's
+explanation names every flag.
 
     pack.py --pr N                          # compute; print the pack
     pack.py --pr N --json out.json          # and write it as JSON
@@ -17,6 +17,7 @@ be computed. Only Python's standard library.
 
 import argparse
 import base64
+import collections
 import json
 import os
 import re
@@ -127,9 +128,143 @@ def glob_regex(pattern):
     return re.compile(out + r"\Z")
 
 
+# The gate log (section 15.1): what makes a gate weaker, and, read the
+# other way, stronger.
+GATES = {
+    "G1": ("A test removed", "a test added"),
+    "G2": ("A test skipped, or marked to fail", "a skip or mark removed"),
+    "G3": ("A coverage floor lowered", "a floor raised"),
+    "G4": ("A suppression added", "a suppression removed"),
+    "G5": ("A warning or sanitizer flag removed", "a flag added"),
+    "G6": ("A check removed", "a check added"),
+}
+UNREAD = "G7"  # a watched file whose diff GitHub doesn't give
+KINDS = ("removed", "added", "lowered")
+
+
+class Gate:
+    """One rule of the gate log, from the adapter's [[gates]]: the gate's
+    ID, the files it watches, and a pattern whose matches make the gate
+    weaker when they are removed (removed), when they are added (added),
+    or when their number goes down (lowered: groups name and number).
+    With words, the pattern's first group is split into words, each a
+    match: a step taken out of a list is one removed. With renames, a
+    match removed and another added in the same block of changed lines,
+    one each, is a rename, not a removal: a test whose name changed."""
+
+    def __init__(self, data):
+        self.id = data["id"]
+        if self.id not in GATES:
+            raise ValueError(f"gates: unknown ID {self.id} (one of {', '.join(GATES)})")
+        kinds = [k for k in KINDS if k in data]
+        if len(kinds) != 1:
+            raise ValueError(f"gates {self.id}: give exactly one of {', '.join(KINDS)}")
+        self.kind = kinds[0]
+        self.pattern = re.compile(data[self.kind])
+        if self.kind == "lowered" and self.pattern.groups < 2:
+            raise ValueError(f"gates {self.id}: lowered needs two groups, the name and the number")
+        self.paths = [glob_regex(p) for p in data["paths"]]
+        self.words = data.get("words", False)
+        self.renames = data.get("renames", False)
+        if self.renames and (self.kind != "removed" or self.words):
+            raise ValueError(f"gates {self.id}: renames only with removed, and not with words")
+
+    def watches(self, path):
+        return any(p.match(path) for p in self.paths)
+
+    def matches(self, line):
+        """The names this line holds: (name, number or None)."""
+        out = []
+        for m in self.pattern.finditer(line):
+            if self.kind == "lowered":
+                out.append((m.group(1), float(m.group(2))))
+            elif self.words:
+                out += [(w, None) for w in re.findall(r"[\w.+=-]+", m.group(1) or "")]
+            else:
+                out.append(((m.group(1) if self.pattern.groups else m.group(0)).strip(), None))
+        return out
+
+
+def diff_lines(patch):
+    """The removed and added lines of a file's patch, as GitHub gives it:
+    (sign, line number in the old or the new file, text, block), where a
+    block is a run of changed lines with no unchanged line between."""
+    old = new = block = 0
+    for line in (patch or "").split("\n"):
+        hunk = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line)
+        if hunk:
+            old, new = int(hunk.group(1)), int(hunk.group(2))
+            block += 1
+        elif line.startswith("-"):
+            yield "-", old, line[1:], block
+            old += 1
+        elif line.startswith("+"):
+            yield "+", new, line[1:], block
+            new += 1
+        elif not line.startswith("\\"):  # "\ No newline at end of file"
+            old += 1
+            new += 1
+            block += 1
+
+
+def gate_log(files, gates):
+    """The gates a change makes weaker and stronger, and the matches it
+    renames, each item with its gate, name, file and line; and the
+    watched files it couldn't read."""
+    weaker, stronger, renamed, unread = [], [], [], []
+    for gate in gates:
+        seen = {"-": collections.Counter(), "+": collections.Counter()}
+        where = {}
+        numbers = {"-": {}, "+": {}}
+        for f in files:
+            path = f["filename"]
+            if not gate.watches(path):
+                continue
+            if "patch" not in f:
+                if f.get("additions", 0) + f.get("deletions", 0) and path not in unread:
+                    unread.append(path)
+                continue
+            blocks = {}
+            for sign, number, text, block in diff_lines(f["patch"]):
+                for name, value in gate.matches(text):
+                    blocks.setdefault(block, {"-": [], "+": []})[sign].append((name, f"{path}:{number}"))
+                    if value is not None:
+                        numbers[sign].setdefault(name, value)
+            for block in blocks.values():
+                pair = gate.renames and len(block["-"]) == len(block["+"]) == 1
+                if pair and block["-"][0][0] != block["+"][0][0]:
+                    (before, _), (after, at) = block["-"][0], block["+"][0]
+                    renamed.append({"id": gate.id, "name": after, "where": at, "detail": f"was `{before}`"})
+                    continue
+                for sign in "-+":
+                    for name, at in block[sign]:
+                        seen[sign][name] += 1
+                        where.setdefault((sign, name), at)
+
+        def item(name, sign, detail=None):
+            return {"id": gate.id, "name": name, "where": where[(sign, name)], "detail": detail}
+
+        if gate.kind == "lowered":
+            for name, before in numbers["-"].items():
+                after = numbers["+"].get(name)
+                if after is None or after == before:
+                    continue
+                text = f"{before:g} → {after:g}"
+                (weaker if after < before else stronger).append(item(name, "+", text))
+            continue
+        gone, came = seen["-"] - seen["+"], seen["+"] - seen["-"]
+        worse, better = (gone, came) if gate.kind == "removed" else (came, gone)
+        worse_sign = "-" if gate.kind == "removed" else "+"
+        better_sign = "+" if worse_sign == "-" else "-"
+        weaker += [item(n, worse_sign) for n in worse]
+        stronger += [item(n, better_sign) for n in better]
+    return weaker, stronger, renamed, unread
+
+
 class Config:
     """The project's adapter: its areas, in order, each with its paths and
-    markers (docs, process, sensitive, api), and what CI can't test."""
+    markers (docs, process, sensitive, api); what CI can't test; and the
+    gate log's rules."""
 
     MARKERS = {"docs", "process", "sensitive", "api"}
 
@@ -144,6 +279,7 @@ class Config:
         self.cant_test = {
             what: [glob_regex(p) for p in paths] for what, paths in data.get("cant_test", {}).items()
         }
+        self.gates = [Gate(g) for g in data.get("gates", [])]
 
     def area_of(self, path):
         for name, patterns, _ in self.areas:
@@ -252,6 +388,17 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False):
     if cant_test:
         flag("V3", AMBER, "Touches what CI can't test: " + ", ".join(cant_test) + ".")
 
+    weaker, stronger, renamed, unread = gate_log(files, config.gates)
+    for gid, (what, _) in GATES.items():
+        items = [i for i in weaker if i["id"] == gid]
+        if items:
+            listed = "; ".join(
+                f"`{i['name']}`" + (f" {i['detail']}" if i["detail"] else "") + f" at {i['where']}" for i in items
+            )
+            flag(gid, RED, f"{what}: {listed}.")
+    if unread:
+        flag(UNREAD, AMBER, "The gate log couldn't read the diff of: " + ", ".join(unread) + ".")
+
     needing = [f["id"] for f in flags if f["id"] not in SELF_EXPLAINED]
     unexplained = [] if dependabot else [i for i in needing if i not in body["explained"]]
     if unexplained:
@@ -266,11 +413,11 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False):
     else:
         tier = "normal"
 
-    if not checks:
+    if not checks and not config.gates:
         gates = "none"
-    elif failed:
+    elif failed or weaker:
         gates = RED
-    elif waiting:
+    elif waiting or unread:
         gates = AMBER
     else:
         gates = "green"
@@ -291,6 +438,13 @@ def compute(pr, files, commits, checks, config, edited_after_approval=False):
         "tier": tier,
         "checks": checks,
         "gates": gates,
+        "gate_log": {
+            "watched": bool(config.gates),
+            "weaker": weaker,
+            "stronger": stronger,
+            "renamed": renamed,
+            "unread": unread,
+        },
         "commits": [{"sha": c["sha"], "message": c["message"].split("\n", 1)[0]} for c in commits],
         "flags": flags,
         "explained": sorted(i for i in needing if i in body["explained"]),
@@ -328,7 +482,8 @@ def card(r):
         "",
         f"**Intent:** {cell(r['intent'] or '(none)')}  ",
         f"**Areas:** {cell(areas)} · outside the plan: {cell(outside)}  ",
-        f"{LIGHT[r['gates']]} gates {passed}/{len(r['checks'])} · ⚪ contract · ⚪ boundaries · ⚪ security  ",
+        f"{LIGHT[r['gates']]} gates {passed}/{len(r['checks'])}{gate_summary(r)}"
+        " · ⚪ contract · ⚪ boundaries · ⚪ security  ",
         f"**Flags:** {reds} red, {ambers} amber · explained {len(r['explained'])}/{len(r['needing_explanation'])}"
         f" · {verdict}",
     ]
@@ -337,6 +492,47 @@ def card(r):
     if r["files_incomplete"]:
         lines += ["", f"⚠️ **Over {MAX_FILES} files: the change map is incomplete.**"]
     return lines
+
+
+def gate_summary(r):
+    log = r["gate_log"]
+    if not log["watched"]:
+        return ""
+    return f", {len(log['weaker'])} weaker, {len(log['stronger'])} stronger"
+
+
+SHOWN = 20  # items of each list in the gate log's section
+
+
+def render_gate_log(r):
+    log = r["gate_log"]
+    if not log["watched"]:
+        return []
+    lines = ["", "<details><summary>Gate log</summary>", ""]
+    if not (log["weaker"] or log["stronger"] or log["renamed"] or log["unread"]):
+        lines.append("- No gate changed.")
+    for light, items, side in ((RED, log["weaker"], 0), ("green", log["stronger"], 1)):
+        for gid, texts in GATES.items():
+            mine = [i for i in items if i["id"] == gid]
+            if not mine:
+                continue
+            what = texts[side][0].upper() + texts[side][1:]
+            shown = ", ".join(
+                f"`{cell(i['name'])}`" + (f" {i['detail']}" if i["detail"] else "") + f" ({cell(i['where'])})"
+                for i in mine[:SHOWN]
+            )
+            more = f", and {len(mine) - SHOWN} more" if len(mine) > SHOWN else ""
+            lines.append(f"- {LIGHT[light]} {gid} {what} ({len(mine)}): {shown}{more}")
+    if log["renamed"]:
+        shown = ", ".join(
+            f"`{cell(i['name'])}` {cell(i['detail'])} ({cell(i['where'])})" for i in log["renamed"][:SHOWN]
+        )
+        more = f", and {len(log['renamed']) - SHOWN} more" if len(log["renamed"]) > SHOWN else ""
+        lines.append(f"- {LIGHT['none']} Renamed ({len(log['renamed'])}): {shown}{more}")
+    if log["unread"]:
+        unread = ", ".join(f"`{cell(p)}`" for p in log["unread"])
+        lines.append(f"- {LIGHT[AMBER]} Not read (no diff from GitHub): {unread}")
+    return lines + ["", "</details>"]
 
 
 def render(r):
@@ -372,6 +568,7 @@ def render(r):
         lines.append(f"- CI can't test **{cell(what)}**: {', '.join(f'`{cell(p)}`' for p in paths[:5])}")
     lines.append(f"- Blind spots, by the agent: {cell(r['blind_spots'] or '(not given)')}")
     lines += ["", "</details>"]
+    lines += render_gate_log(r)
     return "\n".join(lines) + "\n"
 
 
