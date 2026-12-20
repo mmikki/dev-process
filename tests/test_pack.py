@@ -432,7 +432,7 @@ def api(body=GOOD_BODY, comments=(), reviews=(), edited=None):
         f"/repos/{REPO}/pulls/5": {
             "number": 5,
             "head": {"sha": "abcdef0123456789"},
-            "base": {"ref": "main"},
+            "base": {"ref": "main", "sha": "base000000000000"},
             "user": {"login": "mmikki-agent"},
             "body": body,
         },

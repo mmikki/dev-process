@@ -4,8 +4,9 @@ What a pull request changes, computed by a script before anyone explains
 it, and kept as one comment on the pull request, so that the owner can
 approve on the phone from evidence ([release-process.md](../docs/release-process.md),
 sections 6, 14 and 15). It computes the card, the change map, the
-intent, the verification, the gate log and the flags; the contract,
-boundaries and security come in later phases, and show as ⚪ until then.
+intent, the verification, the gate log, the contract delta and the
+flags; boundaries and security come in later phases, and show as ⚪
+until then.
 
 ## What the pull request's description holds
 
@@ -50,9 +51,13 @@ Blind spots: <what couldn't be checked, or "none">
 | G5 | red | A warning or sanitizer flag removed |
 | G6 | red | A check removed: a step, a job, a required check |
 | G7 | amber | A file the gate log watches, whose diff GitHub doesn't give |
+| C1 | amber | The public API changed without breaking: something added or changed |
+| C2 | red | A breaking change, with a Breaking entry in the CHANGELOG's Unreleased section |
+| C3 | red | A breaking change with no Breaking entry: `evidence` fails, whatever the explanation says |
+| C4 | amber | A contract file that couldn't be read |
 | E1 | red | The explanation doesn't name a flag |
 
-**The status `evidence`** fails on I1 and on E1, and passes otherwise:
+**The status `evidence`** fails on I1, C3 and E1, and passes otherwise:
 the flags explained are the owner's to read. **The risk tier:** process
 when a process area is touched (or for Dependabot), high when a
 sensitive one is, low when only areas marked docs are, normal otherwise.
@@ -98,6 +103,44 @@ has none. `renames` is for names, as tests', that may change in place;
 not for triggers or steps, where one swapped for another can be a
 gate removed. The rules are in `.github/`, so a change to them is a
 process change (P1).
+
+## The contract delta
+
+The C flags compare the project's public API before the change (at the
+merge base) and after it (at the head), read with Python's `ast`, which
+parses the source and runs none of it (release-process.md, section
+15.2). The adapter says what the API is:
+
+```toml
+[contract]
+changelog = "CHANGELOG.md"
+
+[contract.python]
+paths = ["src/pkg/**.py"]                  # the files read
+exports = "src/pkg/__init__.py"            # __all__'s names are the API
+public = ["src/pkg/wire.py"]               # and every public name of these
+records = { append = 1, append_after = 2 } # calls whose argument there is a record type
+schema = "src/pkg/journal.py:_MIGRATIONS"  # an int, or a dict whose largest key is the version
+```
+
+**What counts:** the names in `__all__` and in the public modules; each
+function's and method's parameters, their kinds and defaults; each
+class's public methods, properties and fields; the record types emitted;
+the pytest plugin's options and fixtures; the command line's arguments;
+the schema's version.
+
+**What breaks:** a name removed; a parameter removed, reordered, made
+required or keyword-only; a required parameter, a dataclass field
+without a default, or a required argument added; the schema's version
+lowered. Anything added otherwise, a default changed, or the schema's
+version raised, is C1.
+
+**Read at the head as well,** when needed: a method that moved to a
+base class isn't removed, and one whose base can't be read (from
+another package) may be inherited, so it isn't counted as breaking; a
+name re-exported from another module is compared where it is now; a
+record type, fixture or option gone from one file is looked for in the
+others.
 
 **Dependabot's pull requests** have the intent "a dependency update",
 and need neither areas nor an explanation.
@@ -146,6 +189,7 @@ and need neither areas nor an explanation.
 
 | Part | What |
 |---|---|
+| [contract.py](contract.py) | Reads a Python project's public API with `ast`, and compares it before and after |
 | [pack.py](pack.py) | Computes the pack through the API, writes it as Markdown and JSON, and keeps the comment and the status. 0 passes, 1 fails, 2 couldn't compute. Only Python's standard library. |
 | [compute/action.yml](compute/action.yml) | The action that runs it; finds the pull request on `workflow_run`; keeps the JSON as an artifact |
 | [trigger.yml](trigger.yml) | The workflow without permissions that runs on each push and edit, so that the evidence workflow follows |
