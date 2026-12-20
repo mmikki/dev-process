@@ -13,10 +13,29 @@ owner approves; the agent works under its own GitHub account,
   ruleset refuses a push to main from anyone.
 - **Ask the owner before each commit,** naming the commit and the
   branch. Stage files by name.
-- **A pull request per change,** its description beginning with
-  `Intent:` and the plan it comes from, then what changed, how it was
-  checked, and the judgement calls made without asking. End it with the
-  Claude Code line. At most three open at a time, across the projects.
+- **A pull request per change,** at most three open at a time, across
+  the projects. Its description, which the evidence pack reads
+  ([evidence/README.md](../evidence/README.md)):
+
+  ```
+  Intent: <the approved plan it carries out>
+  Areas: <the areas of .github/evidence.toml it touches>
+
+  <what changed, how it was checked, the judgement calls made without asking>
+
+  ## Explanation
+
+  - <flag ID>: <why, and what was checked>
+
+  Blind spots: <what couldn't be checked, or "none">
+  ```
+
+  The explanation names every flag the pack raises but E1 and V2; a
+  flag is explained, never argued away. Use the same format where a
+  project has no pack yet. End the description with the Claude Code
+  line.
+- **Read the pack** once it appears: a flag not foreseen, or `evidence`
+  red, is fixed or explained before the owner is asked to approve.
 - **On opening it:** turn on auto-merge (`gh pr merge N --auto
   --squash`) and request the owner's review through the REST API (`gh
   api -X POST repos/mmikki/REPO/pulls/N/requested_reviewers -f
@@ -24,7 +43,11 @@ owner approves; the agent works under its own GitHub account,
   token lacks). The request is what lists it in GitHub's mobile app. The
   owner approves on the phone, and GitHub merges.
 - **Write a pull request's description to a file** and pass it with
-  `--body-file`, rather than inline.
+  `--body-file`, rather than inline. `gh pr edit` and `gh pr view` need a
+  scope the token lacks: change a description with `gh api -X PATCH
+  repos/mmikki/REPO/pulls/N -F body=@FILE`, before the approval, never
+  after it (an edit after the approval doesn't void it, and the squash
+  takes the description as its message).
 - **A push after the approval voids it:** push everything before asking.
 - **When a test finds a real bug, stop and show the owner** before fixing
   it.
