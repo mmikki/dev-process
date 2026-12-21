@@ -951,8 +951,9 @@ core, each module, each PAL, TLS and identity, the reference app, the
 firmware, the tests by kind, the documents, the contract, the scripts,
 the pins and patches), their markers, and what CI can't test (real
 boards, AWS IoT Core, a real TPM). Calibrated on its last pull requests
-before it lands, as tiny-test-harness's was. `evidence` becomes
-required after three passing packs, as in phase 2.
+before it lands, as tiny-test-harness's was. `evidence` became
+required after three passing packs, as in phase 2: on 2026-12-21
+(15.5).
 
 ### 15.4 Acknowledging red items (decision D)
 
@@ -1012,6 +1013,26 @@ dismissed), and the evidence workflow accepts runs from that event.
   And a CI flake on #42, a timing bound in the sample suite that counts
   key generation in the token, found through V1: tiny-test-harness #43.
 
+**The record, for lean-c-iot-client** (2026-12-21):
+
+- **The pack's first passes:** lean-c-iot-client #9, #10 and #11, after
+  the pack arrived in #6. Two had failed first, each for a good reason:
+  - #9's first push added a field to a public struct with no Breaking
+    entry (C3), and its Explanation named neither S1 nor C1 (E1). The
+    field became an out-parameter, and the Explanation named both.
+  - #10's first run met a CI failure that wasn't explained (V1, then
+    E1): a real bug, a log line cut short by a kill, fixed in the same
+    pull request.
+  - #11 passed with no flags.
+- **Required:** the owner's token added `evidence` to the ruleset
+  "Protect main", from GitHub Actions (app 15368) like `check` and
+  `emqx`. `evidence` is a commit status, not a check run. GitHub still
+  matches it to that app: #12, the first pull request merged with it
+  required, went through once approved. Its approval said `ack C2`,
+  which a change outside the process tier doesn't need (15.4); #10's
+  C2 merged without one. The watcher's file followed in #13, whose
+  pack showed the check added (G6, green) and whose `compare` passed.
+
 ### 15.6 Done when
 
 - Both projects' packs show the gates and contract lights, from main's
@@ -1019,7 +1040,7 @@ dismissed), and the evidence workflow accepts runs from that event.
 - The deliberate change in 15.5 shows its red flags, and a process-tier
   one merges only after an approval that names them.
 - `evidence` is required in lean-c-iot-client, and its watcher's file
-  says so.
+  says so. Done on 2026-12-21 (15.5).
 
 ### 15.7 Questions for the owner
 
