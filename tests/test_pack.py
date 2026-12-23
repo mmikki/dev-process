@@ -313,6 +313,12 @@ class GateLog(unittest.TestCase):
         self.assertIn("`test_one` at tests/test_a.py:5", g1["text"])
         self.assertEqual(r["gates"], pack.RED)
 
+    def test_a_match_is_named_by_the_group_that_took_part(self):
+        gate = {"id": "G4", "paths": ["**"], "added": r"suppress=(\S+)|(NOLINT)|noqa"}
+        line = "suppress=a NOLINT noqa"
+        self.assertEqual(pack.Gate(gate).matches(line), [("a", None), ("NOLINT", None), ("noqa", None)])
+        self.assertEqual(pack.Gate({**gate, "words": True}).matches(line), pack.Gate(gate).matches(line))
+
     def test_a_red_gate_flag_needs_the_explanation(self):
         change = patched("tests/test_a.py", "@@ -5,1 +5,0 @@\n-def test_one():")
         self.assertIn("E1", ids(gated(change)))
