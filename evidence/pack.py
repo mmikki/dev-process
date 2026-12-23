@@ -160,10 +160,12 @@ class Gate:
     ID, the files it watches, and a pattern whose matches make the gate
     weaker when they are removed (removed), when they are added (added),
     or when their number goes down (lowered: groups name and number).
-    With words, the pattern's first group is split into words, each a
-    match: a step taken out of a list is one removed. With renames, a
-    match removed and another added in the same block of changed lines is
-    a rename, not a removal, paired in order: tests whose names changed."""
+    A match is named by the pattern's first group that took part in it, or
+    by the whole match if none did. With words, that name is split into
+    words, each a match: a step taken out of a list is one removed. With
+    renames, a match removed and another added in the same block of changed
+    lines is a rename, not a removal, paired in order: tests whose names
+    changed."""
 
     def __init__(self, data):
         self.id = data["id"]
@@ -185,6 +187,12 @@ class Gate:
     def watches(self, path):
         return any(p.match(path) for p in self.paths)
 
+    @staticmethod
+    def name(m):
+        """What a match is called: its first group that took part, so that a
+        pattern can have a group in each alternative, or the whole match."""
+        return next((g for g in m.groups() if g is not None), m.group(0))
+
     def matches(self, line):
         """The names this line holds: (name, number or None)."""
         out = []
@@ -192,9 +200,9 @@ class Gate:
             if self.kind == "lowered":
                 out.append((m.group(1), float(m.group(2))))
             elif self.words:
-                out += [(w, None) for w in re.findall(r"[\w.+=-]+", m.group(1) or "")]
+                out += [(w, None) for w in re.findall(r"[\w.+=-]+", self.name(m))]
             else:
-                out.append(((m.group(1) if self.pattern.groups else m.group(0)).strip(), None))
+                out.append((self.name(m).strip(), None))
         return out
 
 
