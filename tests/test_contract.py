@@ -214,6 +214,26 @@ class Delta(unittest.TestCase):
             ("option --pkg-dut", "removed", True),
         ])
 
+    def test_a_new_commands_required_argument_does_not_break(self):
+        # tiny-test-harness #62: nobody calls a command that is new.
+        command = "def main():\n    p.add_argument('contract')\n    p.add_argument('--strict', required=True)\n"
+        self.assertEqual(changes(run({}, {"src/pkg/check.py": command})), [
+            ("argument pkg.check --strict", "added", False),
+            ("argument pkg.check contract", "added", False),
+        ])
+
+    def test_a_required_argument_in_a_file_that_was_there_breaks(self):
+        command = "def main():\n    p.add_argument('contract')\n"
+        before = {"src/pkg/check.py": "def main():\n    pass\n"}
+        self.assertEqual(changes(run(before, {"src/pkg/check.py": command})), [
+            ("argument pkg.check contract", "added", True),
+        ])
+
+    def test_a_command_moved_into_a_package_is_not_new(self):
+        before = {"src/pkg/check.py": "p.add_argument('contract')\n"}
+        after = {"src/pkg/check/__init__.py": "p.add_argument('contract')\np.add_argument('log')\n"}
+        self.assertEqual(changes(run(before, after)), [("argument pkg.check log", "added", True)])
+
     def test_the_schema_version_raised_is_a_change_not_a_break(self):
         before = {"src/pkg/journal.py": "_MIGRATIONS = {1: 'a', 2: 'b'}\n"}
         after = {"src/pkg/journal.py": "_MIGRATIONS = {1: 'a', 2: 'b', 3: 'c'}\n"}

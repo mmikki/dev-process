@@ -159,9 +159,9 @@ the schema's version.
 
 **What breaks:** a name removed; a parameter removed, reordered, made
 required or keyword-only; a required parameter, a dataclass field
-without a default, or a required argument added; the schema's version
-lowered. Anything added otherwise, a default changed, or the schema's
-version raised, is C1.
+without a default, or a required argument added to a command that was
+there before; the schema's version lowered. Anything added otherwise, a
+default changed, or the schema's version raised, is C1.
 
 **Read at the head as well,** when needed: a method that moved to a
 base class isn't removed, and one whose base can't be read (from
