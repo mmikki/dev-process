@@ -390,6 +390,12 @@ def delta(sources, contract, heads=None):
                     unread.append(path)
                 continue
             side.update({k: v for k, v in items.items() if keep(k)})
+    for path, (old, _) in sources.items():
+        # A new file's command has no callers yet, so an argument it requires
+        # breaks none, unless the module had a command in another file.
+        command = f"argument {contract.module_of(path)} "
+        if old is None and not any(k.startswith(command) for k in before):
+            after.update({k: (kind, False) for k, (kind, _) in after.items() if k.startswith(command)})
     index = HeadIndex(heads, contract) if heads is not None else None
     if index is not None:
         # A name exported before and after, whose definition left the
