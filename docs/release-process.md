@@ -919,6 +919,14 @@ breaks, so it would have needed a Breaking entry. #17 moved
 `DutProcess`'s log methods to a base class and `LogEvent` to another
 module, and shows neither as removed.
 
+**Two gaps closed on 2026-12-27.** #101 renamed 38 attributes that
+constructors set, and the pack showed one. It reads now what a class's
+methods set on `self`, and the `__all__` of a public module. Tried on
+the harness's `main` up to #100, and on #101: all 38 in #101, and none in
+#100, which changed only descriptions. #99, which gave the public modules
+their `__all__`, shows 73 names left out of them. In the changes before
+that, only additions differ, and no break is new.
+
 **As built for C** (evidence/README.md, "For a C project"):
 `evidence/contract_c.py`, with the adapter's `[contract.c]`. The YAML is
 read by a reader of the subset interface documents use, as the standard

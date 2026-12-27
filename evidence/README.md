@@ -146,16 +146,23 @@ changelog = "CHANGELOG.md"
 [contract.python]
 paths = ["src/pkg/**.py"]                  # the files read
 exports = "src/pkg/__init__.py"            # __all__'s names are the API
-public = ["src/pkg/wire.py"]               # and every public name of these
+public = ["src/pkg/wire.py"]               # and these: their __all__, or every public name
 records = { append = 1, append_after = 2 } # calls whose argument there is a record type
 schema = "src/pkg/journal.py:_MIGRATIONS"  # an int, or a dict whose largest key is the version
 ```
 
 **What counts:** the names in `__all__` and in the public modules; each
 function's and method's parameters, their kinds and defaults; each
-class's public methods, properties and fields; the record types emitted;
+class's public methods, properties and fields, and the attributes that
+its methods set (`self.port = …`); the record types emitted;
 the pytest plugin's options and fixtures; the command line's arguments;
 the schema's version.
+
+**A public module with an `__all__`** offers only the names in it, and one
+without offers every name that doesn't start with `_`. So a name left out
+of a new `__all__` counts as removed: it isn't promised any more. An
+`__all__` that isn't written out as one plain list isn't read, and every
+public name counts.
 
 **What breaks:** a name removed; a parameter removed, reordered, made
 required or keyword-only; a required parameter, a dataclass field
