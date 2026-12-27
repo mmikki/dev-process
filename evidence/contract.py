@@ -4,10 +4,11 @@ the standard library's ast module, which parses the text and runs none of
 it, and compared item by item.
 
 The public API, as the adapter's [contract.python] defines it:
-- every public name (not starting with _) of the modules in `public`;
+- the names in `__all__` of the modules in `public`, or every public name
+  (not starting with _) of one that has none;
 - the names in `__all__` of the `exports` file, wherever they are defined;
 - for each function and method its signature, for each class its public
-  methods, properties and fields;
+  methods, properties and fields, and the attributes that its methods set;
 - the record types its code emits: the string argument of the calls named
   in `records`, at the index given there, or `type=`;
 - the pytest plugin's options (`addoption`) and fixtures (`@pytest.fixture`),
@@ -23,6 +24,9 @@ import re
 # A record type, a fixture or a plugin option can move between files: one
 # gone from a changed file is looked for in the others before it counts.
 GLOBAL = ("record ", "fixture ", "option ")
+
+# The kind of a name in a public module's `__all__` that it imports.
+ELSEWHERE = "defined elsewhere"
 
 
 class PythonContract:
@@ -87,8 +91,38 @@ def public(name):
     return not name.startswith("_")
 
 
+def attributes_set(method):
+    """The public attributes that a method sets on its instance, `self.x =`,
+    whatever its first parameter is called. A class defined in the method,
+    and a function there that takes that name anew, have instances of their
+    own."""
+    args = [*method.args.posonlyargs, *method.args.args]
+    if not args or {n.split(".")[-1] for n in decorator_names(method)} & {"staticmethod", "classmethod"}:
+        return []
+    instance = args[0].arg
+    found, todo = [], list(method.body)
+    while todo:
+        node = todo.pop(0)
+        if isinstance(node, ast.ClassDef):
+            continue
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            if instance in {n.arg for n in ast.walk(node.args) if isinstance(n, ast.arg)}:
+                continue
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, ast.Store)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == instance
+            and public(node.attr)
+        ):
+            found.append(node.attr)
+        todo += ast.iter_child_nodes(node)
+    return found
+
+
 def members(cls):
-    """A class's public items: methods (with __init__), properties, fields."""
+    """A class's public items: methods (with __init__), properties, fields,
+    and the attributes that any of its methods sets."""
     items = {}
     dataclass = any(n.split(".")[-1] == "dataclass" for n in decorator_names(cls))
     for node in cls.body:
@@ -106,6 +140,10 @@ def members(cls):
             for t in node.targets:
                 if isinstance(t, ast.Name) and public(t.id):
                     items[t.id] = ("attribute", True)
+    for node in cls.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for name in attributes_set(node):
+                items.setdefault(name, ("attribute", True))
     return items
 
 
@@ -165,6 +203,23 @@ def calls(tree, contract, module):
     return out
 
 
+def listed(tree):
+    """The names in a module's `__all__`, or None: it has none, or one that
+    isn't written out as a plain list, so every public name counts."""
+    names = None
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [getattr(node, "target", None)]
+        if not any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
+            continue
+        value = getattr(node, "value", None)
+        if isinstance(node, ast.AugAssign) or not isinstance(value, (ast.List, ast.Tuple)):
+            return None
+        if not all(string(e) for e in value.elts):
+            return None
+        names = {string(e) for e in value.elts}
+    return names
+
+
 def exports(source):
     """The names in __all__, and the module each comes from."""
     tree = ast.parse(source)
@@ -199,9 +254,15 @@ def api(source, path, contract, exported):
     here = module.rsplit(".", 1)[-1] if module != contract.package else ""
     items = {}
     whole = any(p.match(path) for p in contract.public)
-    for name, (kind, sig, inner) in definitions(tree).items():
+    defined = definitions(tree)
+    listing = listed(tree) if whole else None
+    if listing is not None and path != contract.exports:
+        # A name listed here and defined elsewhere is this module's too.
+        for name in listing - defined.keys():
+            items[f"{module}.{name}"] = (ELSEWHERE, None)
+    for name, (kind, sig, inner) in defined.items():
         prefixes = []
-        if whole:
+        if whole and (listing is None or name in listing):
             prefixes.append(f"{module}.{name}")
         if name in names and origin.get(name) == here:
             prefixes.append(f"{contract.package}.{name}")
@@ -379,6 +440,7 @@ def delta(sources, contract, heads=None):
         return True
 
     before, after = {}, {}
+    still_defined = set()  # what the public modules define now: a name of it that is gone was left out
     for path, texts in sources.items():
         for i, side in ((0, before), (1, after)):
             if texts[i] is None:
@@ -390,6 +452,8 @@ def delta(sources, contract, heads=None):
                     unread.append(path)
                 continue
             side.update({k: v for k, v in items.items() if keep(k)})
+            if side is after and any(p.match(path) for p in contract.public):
+                still_defined |= {f"{contract.module_of(path)}.{name}" for name in definitions(ast.parse(texts[i]))}
     for path, (old, _) in sources.items():
         # A new file's command has no callers yet, so an argument it requires
         # breaks none, unless the module had a command in another file.
@@ -413,7 +477,14 @@ def delta(sources, contract, heads=None):
                 # Defined before in a file this change didn't touch: not new.
                 for k in [k for k in after if k == key or k.startswith(key + ".")]:
                     del after[k]
-    items = compare(before, after)
+    for key in [k for k in before.keys() & after.keys() if ELSEWHERE in (before[k][0], after[k][0])]:
+        settle_elsewhere(key, before, after, index)
+    items = [
+        i | {"why": "left out of `__all__`, still defined"}
+        if i["change"] == "removed" and i["key"] in still_defined
+        else i
+        for i in compare(before, after)
+    ]
     if index is not None:
         items = inherited_members(items, after, index)
     for name in sorted(exported[0][0] - exported[1][0]):
@@ -442,6 +513,23 @@ def delta(sources, contract, heads=None):
                 "why": f"{old} → {new}",
             })
     return items, unread
+
+
+def settle_elsewhere(key, before, after, index):
+    """A name that a public module lists on both sides, but defines on one
+    at most. Moved out: compare with where the head defines it, if that can
+    be found. Moved in, or in neither: nothing to compare it with, and the
+    name is still there."""
+    if before[key][0] != ELSEWHERE and index is not None:
+        found = index.definition(key.rpartition(".")[2])
+        if found:
+            kind, sig, inner = found
+            after[key] = (kind, sig)
+            after.update({f"{key}.{member}": item for member, item in (inner or {}).items()})
+            return
+    for side in (before, after):
+        for k in [k for k in side if k == key or k.startswith(key + ".")]:
+            del side[k]
 
 
 def inherited_members(items, after, index):

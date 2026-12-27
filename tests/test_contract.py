@@ -255,6 +255,127 @@ class Delta(unittest.TestCase):
         ])
 
 
+class ModuleLists(unittest.TestCase):
+    """`__all__` in a module of `public`."""
+
+    WIRE = "def encode(x):\n    pass\n\n\ndef table(x):\n    pass\n"
+
+    def wire(self, before, after, heads=None):
+        return changes(run({"src/pkg/wire.py": before}, {"src/pkg/wire.py": after}, heads=heads))
+
+    def test_a_name_left_out_of_it_is_not_the_api(self):
+        before = '__all__ = ["encode"]\n' + self.WIRE
+        self.assertEqual(self.wire(before, before.replace("table(x)", "table(y, z)")), [])
+        self.assertEqual(len(self.wire(self.WIRE, self.WIRE.replace("table(x)", "table(y, z)"))), 1)
+
+    def test_a_list_that_leaves_a_name_out_removes_it(self):
+        listed = '__all__ = ["encode"]\n'
+        for after, why in ((self.WIRE, "left out of `__all__`, still defined"), ("def encode(x):\n    pass\n", "")):
+            items, _ = run({"src/pkg/wire.py": self.WIRE}, {"src/pkg/wire.py": listed + after})
+            self.assertEqual(items, [{"key": "pkg.wire.table", "change": "removed", "breaks": True, "why": why}])
+
+    def test_a_name_added_to_it_is_an_addition(self):
+        before = '__all__ = ["encode"]\n' + self.WIRE
+        self.assertEqual(self.wire(before, before.replace('"encode"', '"encode", "table"')), [
+            ("pkg.wire.table", "added", False),
+        ])  # fmt: skip
+
+    def test_a_list_that_is_not_written_out_hides_nothing(self):
+        for written in (
+            '__all__ = ["encode"] + more\n',
+            '__all__ = ["encode"]\n__all__ += more\n',
+            '__all__ = [NAME]\n',
+            "__all__ = names()\n",
+        ):
+            with self.subTest(written):
+                changed = self.wire(written + self.WIRE, written + self.WIRE.replace("table(x)", "table(y, z)"))
+                self.assertEqual(changed, [("pkg.wire.table", "changed", True)])
+
+    def test_it_may_be_annotated_or_a_tuple(self):
+        for written in ('__all__: list[str] = ["encode"]\n', '__all__ = ("encode",)\n'):
+            with self.subTest(written):
+                self.assertEqual(self.wire(written + self.WIRE, written + "def encode(x):\n    pass\n"), [])
+
+    def test_a_name_it_imports_is_its_own_too(self):
+        before = 'from .logs import Event\n\n__all__ = ["Event"]\n'
+        self.assertEqual(self.wire(before, "__all__ = []\n"), [("pkg.wire.Event", "removed", True)])
+
+    def test_a_class_moved_to_another_module_is_compared_there(self):
+        event = "class Event:\n    def get(self, key):\n        pass\n"
+        before = '__all__ = ["Event"]\n' + event
+        after = 'from .logs import Event\n\n__all__ = ["Event"]\n'
+        self.assertEqual(self.wire(before, after, lambda: {"src/pkg/logs.py": event}), [])
+        changed = event.replace("get(self, key)", "get(self, key, default)")
+        self.assertEqual(self.wire(before, after, lambda: {"src/pkg/logs.py": changed}), [
+            ("pkg.wire.Event.get", "changed", True),
+        ])  # fmt: skip
+        self.assertEqual(self.wire(before, after), [])  # not found: the name is still there
+        self.assertEqual(self.wire(after, before), [])  # moved in
+
+
+class Attributes(unittest.TestCase):
+    """What a class's methods set on `self`."""
+
+    def attributes(self, body):
+        cls = contract.ast.parse("class Server:\n" + body).body[0]
+        return {name for name, (kind, _) in contract.members(cls).items() if kind == "attribute"}
+
+    def test_one_renamed_in_the_constructor_breaks(self):
+        before = "class Server:\n    def __init__(self):\n        self.port = 1\n        self.peers = []\n"
+        after = before.replace("self.peers", "self._peers")
+        self.assertEqual(changes(run({"src/pkg/wire.py": before}, {"src/pkg/wire.py": after})), [
+            ("pkg.wire.Server.peers", "removed", True),
+        ])  # fmt: skip
+
+    def test_every_way_to_set_one_counts_in_any_method(self):
+        self.assertEqual(self.attributes(
+            "    def __init__(me, port):\n"
+            "        me.host, (me.port, *me.rest) = port\n"
+            "        me.name: str = ''\n"
+            "        me._own = me.other.inner = 1\n"
+            "        if port:\n"
+            "            with open(port) as me.file:\n"
+            "                pass\n"
+            "    def start(self):\n"
+            "        self.count += 1\n"
+            "        print(self.read_only)\n"
+            "        def later():\n"
+            "            self.late = 1\n"
+        ), {"host", "port", "rest", "name", "file", "count", "late"})  # fmt: skip
+
+    def test_another_objects_attributes_do_not_count(self):
+        self.assertEqual(self.attributes(
+            "    def __init__(self):\n"
+            "        class Handler:\n"
+            "            def do(self):\n"
+            "                self.path = 1\n"
+            "        def patch(self):\n"
+            "            self.patched = 1\n"
+            "    @staticmethod\n"
+            "    def make(thing):\n"
+            "        thing.made = 1\n"
+            "    @classmethod\n"
+            "    def load(cls):\n"
+            "        cls.loaded = 1\n"
+            "    def none():\n"
+            "        pass\n"
+        ), set())  # fmt: skip
+
+    def test_a_property_or_field_that_a_method_sets_stays_one(self):
+        cls = contract.ast.parse(
+            "@dataclass\nclass Dut:\n    id: str\n    def __post_init__(self):\n        self.id = 'x'\n"
+        ).body[0]
+        self.assertEqual(contract.members(cls), {"id": ("field", False)})
+
+    def test_one_that_a_base_class_sets_now_is_not_removed(self):
+        before = "class Server(Channel):\n    def __init__(self):\n        self.name = 1\n"
+        after = "class Server(Channel):\n    def __init__(self):\n        pass\n"
+        base = "class Channel:\n    def __init__(self):\n        self.name = 1\n"
+        self.assertEqual(changes(run(
+            {"src/pkg/wire.py": before}, {"src/pkg/wire.py": after}, heads=lambda: {"src/pkg/channel.py": base}
+        )), [])  # fmt: skip
+
+
 class AtTheHead(unittest.TestCase):
     """What the files a change didn't touch say, read at the head."""
 
