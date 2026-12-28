@@ -42,7 +42,9 @@ doesn't run on the gateway today.
 ## Who uses which version of whom
 
 Read the pins, don't trust memory. Nothing moves by itself: each is moved in
-a pull request of its own.
+a pull request of its own. After a `git fetch` in each repository,
+`python3 -I dev-process/alignment/compare.py` shows the pins, and what else
+differs between the repositories.
 
 | Pinned | In |
 |---|---|

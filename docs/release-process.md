@@ -1,8 +1,10 @@
 # Evidence-based approval
 
 **Status: accepted by the owner on 2026-12-19,** with the
-recommendations of section 10. It covers lean-c-iot-client and
-tiny-test-harness. It comes into force phase by phase (section 11);
+recommendations of section 10. It was written for lean-c-iot-client and
+tiny-test-harness, the two projects that "both" means below; lean-iot-gateway,
+lean-iot-cloud-demo and tls-handshake-lab follow it too.
+It comes into force phase by phase (section 11);
 until a phase is in place, each project's maintaining.md
 ([lean-c-iot-client](https://github.com/mmikki/lean-c-iot-client/blob/main/docs/maintaining.md),
 [tiny-test-harness](https://github.com/mmikki/tiny-test-harness/blob/main/docs/maintaining.md))
