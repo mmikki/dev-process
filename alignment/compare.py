@@ -120,7 +120,8 @@ def compare_pins(clones, say, differ):
 def compare_tools(clones, say, differ):
     """ruff's version, and the commit of each GitHub action."""
     say("\nruff")
-    versions = {r: clones[r].found(r"\bruff==\K[\d.]*\d", ":!*.md") for r in REPOS}
+    # Not in this repository, which doesn't use it: its tests name made-up versions.
+    versions = {r: clones[r].found(r"\bruff==\K[\d.]*\d", ":!*.md") for r in PROJECTS}
     for repo, found in versions.items():
         if found:
             say(f"  {repo:<20} {', '.join(found)}")
