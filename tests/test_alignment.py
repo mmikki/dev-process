@@ -118,6 +118,10 @@ class Alignment(unittest.TestCase):
         self.p.commit(compare.DEMO, {"scripts/check.sh": "ruff==0.15.0\n"})
         self.differs("ruff: lean-iot-gateway 0.17.8, lean-iot-cloud-demo 0.15.0")
 
+    def test_versions_in_these_tests_are_not_a_pin(self):
+        self.p.commit(compare.PROCESS, {"tests/test_alignment.py": "ruff==0.15.0\n"})
+        self.assertEqual(self.p.compare()[0], 0)
+
     def test_an_action_by_name(self):
         self.p.commit(compare.HARNESS, {".github/workflows/ci.yml": "      - uses: actions/checkout@v7\n"})
         self.differs("tiny-test-harness pin it by the name v7", "actions/checkout: aaaaaaaaaaaa in")
