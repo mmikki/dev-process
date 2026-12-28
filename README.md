@@ -14,6 +14,7 @@ itself, and nothing reaches main otherwise.
 |---|---|
 | The process, why it is built so, and its rollout | [docs/release-process.md](docs/release-process.md) |
 | The rules for the agent's sessions, which each project's `CLAUDE.md` imports | [docs/agent-rules.md](docs/agent-rules.md) |
+| How the IoT platform's repositories fit together, for sessions that work across them | [docs/iot-platform.md](docs/iot-platform.md) |
 | The watcher: an issue when a repository's settings or rulesets change | [settings/](settings/README.md) |
 | The evidence pack: what a pull request changes, as one comment, and the status `evidence` | [evidence/](evidence/README.md) |
 
