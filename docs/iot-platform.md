@@ -54,8 +54,10 @@ differs between the repositories.
 | dev-process's tools | `.github/workflows/evidence.yml` and `settings.yml` in each |
 
 The gateway's `real-client`, `health` and `firmware` checks build their devices
-from `../lean-iot-cloud-demo/device`: a change there can break them, and
-GitHub doesn't run them.
+from `../lean-iot-cloud-demo/device`: a change there can break them. GitHub
+runs them every week only, with both `main` branches, and with the pinned
+client and its latest code (the gateway's `weekly.yml`). It opens an issue
+when they fail. So run them here before such a change is merged.
 
 ## A change that spans repositories
 
